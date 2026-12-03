@@ -87,7 +87,10 @@ chat, persistence and approval code being lifted, and are worth reading before t
 - 2026-12-02: no deployment details in either repository (owner): the deployment records and
   host-specific examples taken out; deployments are no longer recorded here (DECISIONS
   2026-12-02).
-- Last update: 2026-12-02.
+- 2026-12-03: a fresh start (owner): this repository and ECHOLOT's API begin again with their
+  files of that day, without the earlier history; the earlier repositories are kept private as
+  archives, and the hashes cited above are their commits (DECISIONS 2026-12-03).
+- Last update: 2026-12-03.
 
 Update this block at the end of every task.
 

@@ -5,7 +5,8 @@ function as a Python script, and the script runs per record on a Prefect deploym
 (ECHOLOT reconciliation first; enrichment and others later).
 Plan and status: docs/PLAN.md. Decisions log: docs/DECISIONS.md. Ideas: docs/BACKLOG.md.
 What was added when, by commit: CHANGELOG.md.
-The Elexifier app this repo was cut from: commit 98999b1, docs in docs/archive/elexifier/.
+The Elexifier app this repo was cut from: commit 98999b1 of the earlier repository (see Git), docs in
+docs/archive/elexifier/.
 
 ## Session start
 1. Read docs/PLAN.md: Status block, current milestone checklist. 2. Read the tail of docs/DECISIONS.md.
@@ -60,7 +61,9 @@ Work reaches `main` only through pull requests: a branch off `main`, conventiona
 `make check` green first; push the branch and open a pull request (`gh pr create`), where CI runs. The owner reviews
 and merges on GitHub with a merge commit, never squash or rebase (CHANGELOG.md cites hashes). Never push to `main`.
 Follow the session's attribution instructions. Every commit that changes what the app does gets a row in
-CHANGELOG.md (in a follow-up commit if need be, since a commit cannot name its own hash).
+CHANGELOG.md (in a follow-up commit if need be, since a commit cannot name its own hash). The history starts on
+2026-12-03 (DECISIONS 2026-12-03): hashes cited from before then are commits of the earlier repository, kept private
+as an archive.
 
 ## Nothing about a deployment in the repositories
 Both repositories (this one and ECHOLOT's API) are public. Nothing about a deployment goes into them: no host

@@ -1103,3 +1103,24 @@ branch names and pull requests. Examples use example.org and documentation addre
   ports on 127.0.0.1 behind a proxy, `services.toml` readable by the runner.
 - **Deployments are recorded with the deployment,** not here. This replaces the rule that every
   deployment gets a CHANGELOG row through a pull request of its own (2026-11-27, CLAUDE.md).
+
+## 2026-12-03 A fresh start for both repositories
+
+The owner: this repository and ECHOLOT's API start afresh, so that their public history holds
+nothing about a deployment either. The rule of 2026-12-02 cleaned the files, not the commits
+before it, and an edited pull request description keeps its earlier text in its history.
+
+- **The first commit** holds exactly the files of the earlier `main` (`d149363` here, `0ba2fea`
+  in ECHOLOT's API): its tree is the same git object, so nothing else came along. pzajec, whose
+  commits are in the earlier history, is named as its co-author. It was pushed directly, since a
+  new repository has no `main` to merge a pull request into; everything after it goes through
+  pull requests again.
+- **The earlier repositories** were renamed with `-archive` and made private, together with
+  their pull requests. The new ones took the old names, so links keep working. Their rulesets,
+  secret scanning and push protection are set up as before.
+- **Hashes cited before this entry,** in CHANGELOG.md, PLAN, these decisions and CLAUDE.md, are
+  commits of the earlier repository. They stay as written: they are exact for anyone with access
+  to the archive, and the dates and branch names around them say the rest.
+- Whatever was copied while the earlier history was public stays where it was copied; the fresh
+  start keeps the history clean from here on.
+
