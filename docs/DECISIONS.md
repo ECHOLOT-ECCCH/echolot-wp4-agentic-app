@@ -1124,3 +1124,50 @@ before it, and an edited pull request description keeps its earlier text in its 
 - Whatever was copied while the earlier history was public stays where it was copied; the fresh
   start keeps the history clean from here on.
 
+## 2026-12-03 The NeoWiki round trip (M7)
+
+The owner: the workbench takes records out of NeoWiki, the ECHOLOT core, changes them
+(reconciliation first) and writes them back. The first case: Persons get their `Equivalent`
+from reconciliation. Each user writes with their own NeoWiki bot password. Testing runs on the
+workbench's own Prefect, so as not to bother ACDH; full runs there stay the aim (milestone 8).
+
+- **ECHOLOT's Schemas** are those of
+  [echolot-T2.3-semantic-interoperability](https://github.com/ECHOLOT-ECCCH/echolot-T2.3-semantic-interoperability)
+  (`schemas/`, 72 on 2026-11-11). 237 of their 312 properties are relations: a Person's names,
+  identifiers and birth are Subjects of their own, 20 Schemas' Subjects dependent (on their
+  host's page). Eleven Schemas have an `Equivalent` URL property, where a reconciled Wikidata URI
+  goes. None marks a constraint as an error, so NeoWiki refuses only wrong types (an invalid URL,
+  a relation to the wrong kind of Subject): a Person without its required `Equivalent` is saved
+  with a warning. Tried on a test wiki: `Q220980` as `Equivalent` is an `invalid-url` error,
+  `http://www.wikidata.org/entity/Q220980` passes.
+- **Validation.** NeoWiki checks every write through its REST API (its ADR 21, asked for by
+  ECHOLOT), answers with the violations, and offers the same check as a dry run. It refuses a
+  write only when `$wgNeoWikiEnforceValidation` is on, which 0.1.1 leaves off by default: tried on
+  a test wiki, 0.1.1 saved `not a url` as an `Equivalent` and reported the `invalid-url` error. So
+  the workbench's own dry run is the gate, and a wiki that takes its writes should turn the
+  setting on. The workbench dry-runs each change and writes only those with no violation on the
+  property it changes, warnings included: stricter than
+  NeoWiki, with NeoWiki's rules. What a record already lacked elsewhere does not stop a change, as
+  in NeoWiki. Writes outside the REST API (XML import, the raw JSON editor) are not checked by
+  NeoWiki, so records read from it can already be wanting.
+- **pydantic** for the wire format, in hand-written models in one module, so that a change of
+  NeoWiki's pre-1.0 API fails there; and for a per-record check built from a Schema when needed,
+  for the import's summary and early answers without a request per record. It does not replace
+  the dry run. No hand-written models of ECHOLOT's Schemas: they are wiki pages that T2.3 edits.
+- **The app talks to NeoWiki, not the runner.** The runner has no route out (M6.1), and import and
+  write-back are not per-record script work. A script never sees NeoWiki or the account.
+- **Each user's own account,** encrypted like the service keys, so each edit is the user's in the
+  page history. It never reaches the runner, the model or the logs, and the browser sees only the
+  user name.
+- **One Statement per write** (`PUT subject/{id}/statements/{property}`). Writing a whole Subject
+  replaces all its Statements, and one left out is deleted.
+- **Conflicts.** NeoWiki 0.1.1, the latest release, does not refuse a write that would overwrite
+  a newer edit; its main branch does (since 2026-11-24, for the next release). Until a release
+  has it, the workbench reads the Subject again right before each write and skips the row if the
+  property's value changed since the import; 0.1.1's answers carry no revision (a page's revision,
+  for links, comes from MediaWiki's action API). A small window stays between the read and the
+  write.
+- **Risk.** NeoWiki's REST API is v0, and its documentation asks not to build on it yet. Everything
+  NeoWiki-specific stays in one module, tested against a fake and against 0.1.1, and few routes
+  are used. NeoWiki has no bulk write: a write-back is one request per Subject, paced.
+

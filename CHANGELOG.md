@@ -10,11 +10,17 @@ The history starts on 2026-12-03 with a fresh first commit (DECISIONS 2026-12-03
 exactly the files of the earlier repository's `main` at `d149363`, which is kept private as an
 archive. The hashes in the sections below the first commit are commits of that repository.
 
+## Branch `feat/neowiki` (2026-12-03, through a pull request)
+
+| Commit | Date | What it adds | Where |
+|---|---|---|---|
+| (this commit) | 2026-12-03 | **Milestone 7 planned, the NeoWiki round trip** (owner): records out of NeoWiki, changed in the workbench, written back under the user's own account after NeoWiki's dry run; the first case, Persons' `Equivalent` from reconciliation; ACDH's full runs become milestone 8; the hash of `6f52736` filled in below | `docs/PLAN.md`, `docs/DECISIONS.md` |
+
 ## Branch `docs/fresh-start` (2026-12-03, through a pull request)
 
 | Commit | Date | What it adds | Where |
 |---|---|---|---|
-| (this commit) | 2026-12-03 | **A fresh start, the notes** (owner): where the history starts, in this changelog, CLAUDE.md, PLAN's status and DECISIONS; the hashes of `594a228`, `0d77a63` and `2bfcf5c` filled in below | `CHANGELOG.md`, `CLAUDE.md`, `docs/PLAN.md`, `docs/DECISIONS.md` |
+| `6f52736` | 2026-12-03 | **A fresh start, the notes** (owner): where the history starts, in this changelog, CLAUDE.md, PLAN's status and DECISIONS; the hashes of `594a228`, `0d77a63` and `2bfcf5c` filled in below | `CHANGELOG.md`, `CLAUDE.md`, `docs/PLAN.md`, `docs/DECISIONS.md` |
 
 ## The first commit (2026-12-03, pushed directly to the new repository)
 
