@@ -1011,7 +1011,10 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   `neowiki_write_back(run_id, mapping)` (**approval**: the card shows the wiki, the Schema, the
   property, and the counts and examples per outcome); CLAUDE.md's approval-gated list gains it. The
   system prompt: what NeoWiki is, the round trip, and that a write-back changes a shared wiki.
-  Acceptance: with the test model, a chat goes from import to write-back.
+  Acceptance: with the test model, a chat goes from import to write-back. (Server side 2026-12-03:
+  the tools, plus `neowiki_preview_write_back` and `neowiki_write_back_status`; the workspace block
+  names the wiki, the account and a file's Schema; tests with a scripted model go from import to
+  an approved write-back. The card's counts and examples come with the browser's part.)
 - [ ] M7.7 The browser smoke check covers the round trip against a fake NeoWiki server: import,
   run, decisions, write-back, the report.
 - [ ] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of

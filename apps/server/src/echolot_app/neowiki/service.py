@@ -18,7 +18,7 @@ import uuid
 from collections import Counter
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
 import httpx
@@ -34,7 +34,9 @@ from echolot_app.neowiki.client import NeoWikiClient, NeoWikiError, NeoWikiNotFo
 from echolot_app.neowiki.models import PropertyDefinition, Schema, Statement
 from echolot_app.neowiki.records import import_record, raw
 from echolot_app.runs.service import records_reader, result_rows, run_decisions
-from echolot_app.state import AppState
+
+if TYPE_CHECKING:  # the state builds the agent, whose tools use this module
+    from echolot_app.state import AppState
 
 log = structlog.get_logger(__name__)
 

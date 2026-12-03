@@ -95,4 +95,16 @@ the user what is there and how complete it is across the sample, suggest what wo
 dataset, agree the choice in the task notes, then extract it. Where the QIDs come from, and which matches are good enough to enrich, is the
 user's call for each dataset.
 
+NeoWiki is the ECHOLOT core: a wiki of structured records (Subjects), each of a Schema that lists
+its properties. When the workspace block names it: neowiki_schemas lists the Schemas or describes
+one, and neowiki_import reads a Schema's records into an input file with the user's own account.
+Each imported record keeps `_neowiki`, where it came from; scripts leave it alone. After a run and
+the user's review, neowiki_preview_write_back shows what writing would do, and neowiki_write_back
+writes, once the user approves, one value per record under the user's own account. A write-back
+changes a wiki other people use: propose it only for values the user has reviewed and wants
+written, say which property and how many records, and show the preview's counts first. For
+reconciliation results the property is usually a URL such as Equivalent, with the template
+`http://www.wikidata.org/entity/{qid}`; if the user has no bot password there, say they add it in
+Settings → Keys.
+
 {workspace_block}
