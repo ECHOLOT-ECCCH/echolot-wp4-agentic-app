@@ -1249,3 +1249,70 @@ all related subjects or have a way defining what to pull".
 - **Imports still run within the request.** Each record's page and each linked record is a
   request, so an import of thousands of records with many distinct linked records takes minutes;
   a background import is in the backlog.
+
+## 2026-12-03 Records as trees, and a mapping that writes any field (M7.10 to M7.13)
+
+The owner, after M7.9, on the write-back setting only a record's own values and on a flat table
+showing what is a tree: "in principle the agent can write to any field in neowiki", and tables
+should stay for CSVs and the like, "but for nested structures we need something better". Asked
+three questions, the owner answered:
+1. The record view replaces the table for NeoWiki's records, with chosen fields as the list's
+   columns: yes.
+2. What to write: "we need to write everything if necessary, we need some sort of mapping so that
+   the user can see the mapping and can propose changes".
+3. Creating records and removing values: "yes there should be no limits once the user approves
+   the mapping".
+
+- **NeoWiki 0.1.1 can write all of it** (checked in the release, not only on its main branch):
+  - `PUT subject/{id}/statements/{property}` sets any Statement, a link being a relation to
+    another Subject's ID;
+  - `POST page/{id}/subjects` adds a Subject to a page, a part;
+  - `PUT subject/{id}` and `POST subjects` write a record with its parts in one revision
+    (`dependentSubjects`, with IDs from `POST subject-ids`), the latter on a new page;
+  - `DELETE` removes a Statement or a Subject.
+  It finds records by name (`subject-labels`, per Schema), not by a value; its Cypher queries need
+  a wiki with Neo4j.
+- **Records are trees.** An import writes each record nested:
+  - its own values as plain text, several in one value separated by "; ", as before;
+  - its parts and its links as lists of nested records, each linked record with its `Label`;
+  - `_neowiki` on every Subject: its ID and Schema, and for the record and its parts the values
+    as read, which the write-back compares against.
+  Scripts get the tree: a JSON record is the object (7.1), so this replaces "Scripts get the same
+  plain record" of "Readable records" above. The file keeps the paths a record's values sit at,
+  the columns of the flat records before ("Birth · Location of Birth", "Gender · URL"): the agent
+  profiles and searches by them, and they name the fields in the record list, the mapping and
+  `follow`.
+- **The record view.** A file of nested records (NeoWiki's first, any nested JSON too) opens as a
+  list of its records, with the label and fields chosen by the user or the agent, and the selected
+  record as a tree: its own values, its parts folded, its links by name, a linked record read in
+  full opening in place. Tables stay for flat files and the run's outputs; a run over nested
+  records shows each record's label and the chosen fields.
+- **The mapping** says where values go in NeoWiki:
+  - one per workspace, beside the task notes and the script, kept in versions like the script;
+  - one row per field of the record, by its path;
+  - the value: a template over the run's output columns and the record's own fields
+    (`http://www.wikidata.org/entity/{qid}`), or fixed text;
+  - what happens when the field holds a value (keep, replace, add) and when the value is empty
+    (skip, remove);
+  - for a link, how its target is found (by name, or by one of its fields such as `Equivalent`)
+    and whether a missing one is created, with which values;
+  - for a part, its fields, and which of them pick an existing part (the Identifier whose Type is
+    VIAF).
+  The script works out the values by the agreed rules; the mapping says only where they go, so
+  each can be checked without reading the other. The user sees and edits it in the middle pane;
+  the agent drafts it from the Schema's shape and the script's outputs, and changes it when asked.
+- **Approving the mapping.** The write-back's card shows the mapping's version and what it would
+  do: per row, how many values it writes, finds already there, replaces, creates or removes, and
+  why it refuses others. Allowing it approves the mapping, and nothing else then limits what is
+  written. What stays: NeoWiki's dry run before each change, the check that nothing changed since
+  the import, each user's own account, an edit summary naming the run and the mapping's version,
+  and one Statement per write for Subjects that exist.
+- **Where a mapping writes:** the record, its parts and its links. A linked record's own values (a
+  Place's `Equivalent`) are written by importing its Schema: two Persons born in one Place could
+  otherwise ask for two different values.
+- **Costs.** Finding a linked record by one of its fields reads that Schema's records once per
+  write-back. Creating a record makes a page, so the bot password needs the grant for creating
+  pages.
+- **Order:** M7.10 the trees and the record view; M7.11 the mapping, and the write-back by it of
+  values anywhere in a record, removals included; M7.12 links; M7.13 parts. A CSV made into new
+  NeoWiki records by a mapping is in the backlog.

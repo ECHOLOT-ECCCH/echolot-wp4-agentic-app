@@ -45,9 +45,10 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.8, the owner's acceptance of the NeoWiki round trip (section 12h; M7.9, the agent's
-  view of a Schema and the linked records an import reads, done 2026-12-03). M3.4, the owner's acceptance, still needs
-  a real ehkultura export and a model key.
+- Next task: M7.10, records as trees and the record view, then M7.11 to M7.13, the mapping that
+  writes any field of a record (owner, 2026-12-03; section 12h, DECISIONS 2026-12-03 "Records as
+  trees, and a mapping that writes any field"). M7.8, the owner's acceptance of the round trip,
+  follows them. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
   sample takes 5.7 s, 200 records 53 s. Finding for the owner: ECHOLOT returned no candidate for
@@ -1060,6 +1061,41 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   Gender were added as test data; the 20 Persons arrived in 1.4 s with "Gender · URL" filled,
   each Gender Types record read once. Person's shape is 13 KB, ECHOLOT's largest 18 KB, of the
   24 KB a tool's answer may hold.)
+- [ ] M7.10 Records as trees, and the record view (owner, 2026-12-03: the record view replaces the
+  table for NeoWiki's records; DECISIONS 2026-12-03 "Records as trees, and a mapping that writes
+  any field"). An import writes each record as a tree: its own values as plain text, its parts and
+  links as lists of nested records, each linked record with its `Label`, and `_neowiki` on every
+  Subject (its ID and Schema; for the record and its parts the values as read). The file keeps its
+  paths (`meta.paths`, the flat columns of before). A file of nested records opens in the record
+  view: a list with the label and chosen fields (`meta.list_columns`, chosen in the browser or by
+  the agent's `choose_columns`), and the selected record as a tree. The agent's file tools take
+  paths for nested files (profile, distinct values, search); samples show the tree without
+  `_neowiki` and without empty fields. A run over nested records shows each record's label and the
+  chosen fields; its CSV export flattens them by their paths. Acceptance: tests against the fake (a
+  Person's Birth with its Location of Birth nested in it, two parts of one property as two nested
+  records); the browser smoke check opens a record's tree; on the test wiki the 20 Persons arrive
+  as trees.
+- [ ] M7.11 The mapping, and the write-back by it: values. `neowiki_mappings`, one per workspace in
+  versions like the script; its view and editor in the middle pane ("Mapping" in the left pane,
+  the ui-action `open_mapping`); the agent's `mapping_read` and `mapping_write`, each row checked
+  against the Schema's shape. A write-back takes a mapping version in place of property, column and
+  template: for every result row, each row of the mapping gives changes, sorted as before (to
+  write, already so, holds another value and is kept, no value, refused) and, once written,
+  written, changed since the import, or failed. It sets values anywhere in the record, the
+  record's own and its parts', of every type a value can be written as text for, and removes them.
+  The preview gives the counts per row of the mapping and example records with their changes; the
+  approval card shows the mapping's version and that preview. Acceptance: tests against the fake
+  for every outcome, a part's value and a removal included; through a local instance on the test
+  wiki, a mapping with `Equivalent` and a part's field, written and read back, and a second
+  write-back that writes nothing.
+- [ ] M7.12 Links by the mapping. A link's target found by name (`subject-labels`) or by one of
+  its fields (that Schema's records read once per write-back); a missing one created when the
+  row says so, once however many records ask for it (`POST subjects`); a link added, replaced or
+  removed. Acceptance: tests against the fake; on the test wiki, Persons linked to an existing
+  Place and to one the write-back created.
+- [ ] M7.13 Parts by the mapping. A part added, the one its matching fields pick updated, or
+  removed; a part on the way to a value created when the record lacks it. Acceptance: tests
+  against the fake; on the test wiki, a Person given an Identifier and a Birth.
 
 ## 13. System prompt (outline for `agent/prompts/system.md`)
 
