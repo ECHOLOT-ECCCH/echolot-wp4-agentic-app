@@ -41,14 +41,17 @@ OUTCOMES = {
     "replace": "to replace",
     "add": "to add",
     "remove": "to remove",
+    "create": "to create (a linked record)",
     "written": "written",
     "replaced": "replaced",
     "added": "added",
     "removed": "removed",
+    "created": "created (a linked record)",
     "same": "already so",
     "different": "holding another value, kept",
     "no_value": "no value",
     "missing": "not in the record",
+    "not_found": "no such linked record",
     "conflict": "changed in NeoWiki since the import",
     "refused": "refused",
     "failed": "failed",
@@ -193,9 +196,12 @@ async def mapping_write(
     Person's "Name" is its Name part's name). The value is a template over the run's output
     columns and the record's fields, e.g. "http://www.wikidata.org/entity/{qid}" for a QID in
     a URL such as Equivalent, or fixed text. Say for each row what happens when the field holds
-    another value (keep, replace, add) and when the value comes out empty (skip, remove). The
-    rows are checked against the Schema. Write it from what the user agreed, explain each row,
-    and change it when the user asks.
+    another value (keep, replace, add) and when the value comes out empty (skip, remove). A
+    link (Gender, "Birth · Location of Birth") points to a record found by its name, or by one
+    of its fields (find_by "Equivalent", the value its URI); if_none "create" makes a missing
+    one, once, with the values in create ("Label" at least). The rows are checked against the
+    Schema. Write it from what the user agreed, explain each row, and change it when the user
+    asks.
 
     Args:
         schema: The Schema of the records, e.g. "Person".
@@ -234,7 +240,8 @@ async def neowiki_preview_write_back(
 ) -> ToolReturn:
     """What writing a run's values to NeoWiki by the mapping would do, without writing anything:
     for each row of the mapping, how many values it would write, replace, add or remove, how
-    many NeoWiki has already, keeps, or refuses and why; and a few records with their changes.
+    many links would need a record created or find none, how many NeoWiki has already, keeps,
+    or refuses and why; and a few records with their changes. Links are looked up in NeoWiki.
     Use it before neowiki_write_back and tell the user the counts. It works from the import; the
     write checks every change against NeoWiki again.
 
@@ -250,7 +257,8 @@ async def neowiki_preview_write_back(
         return error_result(f"{run_id!r} is not a run ID")
     try:
         async with deps.session() as db:
-            found = await writeback.preview(app, db, deps.workspace.id, run, mapping_version)
+            owner = await _owner(db, deps)
+            found = await writeback.preview(app, db, deps.workspace.id, run, mapping_version, owner)
     except _REFUSALS as exc:
         return error_result(str(exc))
     summary = (

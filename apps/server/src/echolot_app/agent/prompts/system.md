@@ -123,10 +123,14 @@ page, such as a Person's names, statements and birth) and in links to records on
   A row's value is a template over the run's output columns and the record's fields
   (`http://www.wikidata.org/entity/{qid}` for an accepted QID in Equivalent), or fixed text. It
   says whether to keep, replace or add to a value NeoWiki has, and whether an empty value
-  removes it. Once the user has agreed what goes where, draft it with mapping_write from the
-  Schema's shape and the script's outputs, explain each row, and change it when the user asks;
-  the user sees and edits it in the middle pane (mapping_read gives the current version).
-  Writing links to other records and adding parts come next: until then say so plainly.
+  removes it. A link's row (Gender, "Birth · Location of Birth") names the record it points to:
+  by its name, or by one of its fields (`find_by`, e.g. the Place whose Equivalent is
+  `http://www.wikidata.org/entity/{birthplace_qid}`); with `if_none: create` a missing record
+  is created once, with the values in `create` (its "Label" at least). Once the user has agreed
+  what goes where, draft it with mapping_write from the Schema's shape and the script's outputs,
+  explain each row, and change it when the user asks; the user sees and edits it in the middle
+  pane (mapping_read gives the current version). Adding or removing parts of a record comes
+  next: until then say so plainly.
 - After a run, neowiki_preview_write_back shows what the mapping would do with its results;
   neowiki_write_back writes it, once the user approves, under the user's own account.
 - A write-back changes a wiki other people use. Propose it only once the user has agreed the

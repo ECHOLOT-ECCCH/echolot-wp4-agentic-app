@@ -17,10 +17,12 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from echolot_app.neowiki.models import (
+    CreatedSubject,
     PageSubjects,
     Schema,
     Statement,
     Subject,
+    SubjectLabel,
     SubjectList,
     SubjectSummary,
     Violation,
@@ -228,6 +230,39 @@ class NeoWikiClient:
             json={"statement": statement.wire(), "comment": comment},
         )
         return _parse(WriteResult, data, "the answer to a write")
+
+    async def find_labels(self, search: str, schema: str, *, limit: int = 50) -> list[SubjectLabel]:
+        """Records of a Schema whose name starts with ``search`` (NeoWiki's label search; parts
+        have no name and are never found)."""
+        data = await self._rest(
+            "GET", "/subject-labels", params={"search": search, "schema": schema, "limit": limit}
+        )
+        if not isinstance(data, list):
+            raise NeoWikiError("NeoWiki's label search did not answer with a list")
+        return [_parse(SubjectLabel, found, "a found record") for found in data]
+
+    async def create_record(
+        self,
+        schema: str,
+        label: str,
+        statements: dict[str, Statement],
+        *,
+        comment: str,
+    ) -> CreatedSubject:
+        """A new record on a page of its own, titled by its label."""
+        if self._csrf is None:
+            raise NeoWikiAuthError("Sign in to NeoWiki before writing to it")
+        data = await self._rest(
+            "POST",
+            "/subjects",
+            json={
+                "schema": schema,
+                "label": label,
+                "statements": {k: v.wire() for k, v in statements.items()},
+                "comment": comment,
+            },
+        )
+        return _parse(CreatedSubject, data, "the answer to creating a record")
 
     async def remove_statement(
         self, subject_id: str, property_name: str, *, comment: str

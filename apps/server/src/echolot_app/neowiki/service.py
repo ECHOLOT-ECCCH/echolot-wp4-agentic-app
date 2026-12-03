@@ -39,6 +39,7 @@ from echolot_app.neowiki.records import (
     import_record,
     ordered_columns,
 )
+from echolot_app.neowiki.shape import read_schemas
 
 if TYPE_CHECKING:  # the state builds the agent, whose tools use this module
     from echolot_app.state import AppState
@@ -175,6 +176,9 @@ async def import_schema(
             wanting += bool(found)
             problems.update((v.property_name or "", v.code, v.severity) for v in found)
         linked = await _read_linked(client, reader, [reader.known[main.id] for _, main in mains])
+        # the Schemas the records' parts and links can be of, for a mapping to be checked with
+        for name, found in (await read_schemas(client, schema_name)).items():
+            schemas.setdefault(name, found)
         urls = {main.id: await client.record_url(main.id) for _, main in mains}
         wiki, account = client.url, client.user
     records = [

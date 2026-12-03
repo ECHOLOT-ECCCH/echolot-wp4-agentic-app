@@ -43,6 +43,7 @@ class FakeNeoWiki:
         self._page_ids = itertools.count(100)
         self._revisions = itertools.count(1000)
         self._relation_ids = itertools.count(1)
+        self._made = itertools.count(1)
 
     # -- building a wiki ------------------------------------------------------------------------
 
@@ -178,6 +179,10 @@ class FakeNeoWiki:
             return httpx.Response(200, json={"schema": copy.deepcopy(self.schemas.get(parts[1]))})
         if request.method == "GET" and parts == ["subjects"]:
             return self._list(params)
+        if request.method == "POST" and parts == ["subjects"]:
+            return self._create(request)
+        if request.method == "GET" and parts == ["subject-labels"]:
+            return self._labels(params)
         if request.method == "GET" and parts[0] == "subject" and len(parts) == 2:
             expand = set((params.get("expand") or "").split("|"))
             if params.get("latest") and "relations" in expand:
@@ -352,6 +357,60 @@ class FakeNeoWiki:
                 "violations": violations,
                 "subject": self._view(page_id, subject_id, page_fields=True),
                 "schema": self.schemas.get(subject["schema"]),
+            },
+        )
+
+    def _labels(self, params: httpx.QueryParams) -> httpx.Response:
+        """Records by the start of their name, as 0.1.1's ``subject-labels``: never parts."""
+        search = (params.get("search") or "").casefold()
+        schemas = set((params.get("schema") or "").split("|")) - {""}
+        found = [
+            {"id": s["id"], "label": s.get("label"), "pageTitle": page["title"]}
+            for page in self.pages.values()
+            for s in page["subjects"].values()
+            if "host" not in s
+            and s.get("label")
+            and s["label"].casefold().startswith(search)
+            and (not schemas or s["schema"] in schemas)
+        ]
+        return httpx.Response(200, json=found[: int(params.get("limit", 50))])
+
+    def _create(self, request: httpx.Request) -> httpx.Response:
+        """A record on a page of its own, titled by its label, as 0.1.1's ``POST subjects``."""
+        if not self._signed_in(request) or request.headers.get("X-CSRF-TOKEN") != self.csrf:
+            return httpx.Response(403, json={"message": "This endpoint requires a CSRF token"})
+        body = _body(request)
+        label = body.get("label") or ""
+        if any(page["title"] == label for page in self.pages.values()):
+            return httpx.Response(
+                409, json={"message": f"The page {label} exists", "pageTitle": label}
+            )
+        # NeoWiki's IDs leave out 0, I, O and l
+        subject_id = "sMade" + str(next(self._made)).rjust(10, "Z")
+        main = {
+            "id": subject_id,
+            "label": label,
+            "schema": body["schema"],
+            "statements": body.get("statements") or {},
+        }
+        page_id = self.add_page(label, main)
+        self.writes.append(
+            {
+                "subject": subject_id,
+                "property": None,
+                "statement": None,
+                "created": {"schema": body["schema"], "label": label},
+                "comment": body.get("comment"),
+            }
+        )
+        return httpx.Response(
+            201,
+            json={
+                "status": "created",
+                "subjectId": subject_id,
+                "pageId": page_id,
+                "pageTitle": label,
+                "violations": self.violations(main),
             },
         )
 

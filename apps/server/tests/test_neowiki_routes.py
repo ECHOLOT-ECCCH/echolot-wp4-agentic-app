@@ -24,6 +24,7 @@ from echolot_app.state import AppState
 from .conftest import Workspace, upload
 from .neowiki_fake import (
     BAROJA,
+    BAROJA_BIRTH,
     BAROJA_NAME,
     BASE,
     GENDER,
@@ -580,7 +581,7 @@ async def test_a_mapping_is_kept_in_versions_and_checked_against_the_schema(
     assert refused.status_code == 422
     detail = refused.json()["detail"]
     assert "row 1 (Born): Person has no field 'Born'" in detail
-    assert "row 2 (Gender): writing links comes with M7.12" in detail
+    assert "row 2 (Gender)" not in detail  # a link, found by its name
     assert "row 3 (Gender · URL): Gender links to records on other pages" in detail
     assert "row 4 (Birth): writing parts comes with M7.13" in detail
     assert "row 5 (Equivalent): no value, and nothing to remove" in detail
@@ -754,6 +755,86 @@ async def test_what_a_mapping_keeps_replaces_or_refuses(
     }
     afters = {c["after"][0] for e in found["examples"] for c in e["changes"]}
     assert afters == {"Don Pío Baroja", "Don Miguel de Unamuno"}
+
+
+async def test_a_link_is_found_by_name_or_by_a_field_and_created_once_when_missing(
+    client: httpx.AsyncClient, state: AppState, workspace: Workspace
+) -> None:
+    linked = linked_wiki()
+    linked.extend(
+        UNAMUNO,
+        {"Birth": {"propertyType": "relation", "value": [{"target": "sUnamunoBirth12"}]}},
+        {"id": "sUnamunoBirth12", "schema": "Birth", "host": UNAMUNO, "statements": {}},
+    )
+    use(state, linked)
+    await sign_up(client)
+    file = await import_persons(client, workspace.id)
+    rows = await subject_rows(client, workspace.id, file["id"])
+    barcelona = {"birthplace": "Q1492", "place": "Barcelona"}
+    run_id = await finished_run(
+        state,
+        workspace.id,
+        file["id"],
+        {
+            rows[BAROJA]: {**barcelona, "gender": "female"},
+            rows[UNAMUNO]: {**barcelona, "gender": "male"},
+        },
+    )
+    place = {
+        "field": "Birth · Location of Birth",
+        "value": "http://www.wikidata.org/entity/{birthplace}",
+        "find_by": "Equivalent",
+        "if_none": "create",
+        "create": {"Label": "{place}"},
+        "if_set": "replace",
+    }
+    gender = {"field": "Gender", "value": "{gender}", "if_set": "replace"}
+    no_name = await save_mapping(
+        client, workspace.id, {**place, "create": {}}, {"field": "Gender", "value": "x"}
+    )
+    assert no_name.status_code == 422
+    assert "give create a Label" in no_name.json()["detail"]
+    version = await mapped(client, workspace.id, place, gender)
+
+    preview = (await preview_of(client, workspace.id, run_id, version)).json()
+    # one Place is created; the second record links to it
+    assert preview["rules"] == [
+        {"field": "Birth · Location of Birth", "counts": {"write": 1, "create": 1}},
+        {"field": "Gender", "counts": {"same": 1, "not_found": 1}},
+    ]
+    changes = {(c["title"], c["field"]): c for e in preview["examples"] for c in e["changes"]}
+    baroja_place = changes[("Pío Baroja", "Birth · Location of Birth")]
+    assert (baroja_place["before"], baroja_place["after"]) == (["San Sebastián"], ["Barcelona"])
+    assert baroja_place["reason"] == "creates Place 'Barcelona'"
+    assert changes[("Pío Baroja", "Gender")]["reason"] == "no Gender Types record with Label female"
+    assert linked.writes == []  # finding records reads, the preview writes nothing
+
+    done = await write_back(client, state, workspace.id, run_id, version)
+    # the second record finds the Place the first one created
+    assert done["counts"] == {"written": 1, "created": 1, "same": 1, "not_found": 1}
+    made = [w for w in linked.writes if w.get("created")]
+    assert [w["created"] for w in made] == [{"schema": "Place", "label": "Barcelona"}]
+    new_id = made[0]["subject"]
+    _, new_place = linked.find(new_id) or (0, {})
+    assert new_place["statements"]["Equivalent"]["value"] == [
+        "http://www.wikidata.org/entity/Q1492"
+    ]
+    for birth in (BAROJA_BIRTH, "sUnamunoBirth12"):
+        _, part = linked.find(birth) or (0, {})
+        assert [r["target"] for r in part["statements"]["Location of Birth"]["value"]] == [new_id]
+
+    # again: NeoWiki links to the records already, though the import does not say so
+    again = await write_back(client, state, workspace.id, run_id, version)
+    assert again["counts"] == {"same": 3, "not_found": 1}
+    assert len([w for w in linked.writes if w.get("created")]) == 1
+
+    # two records by one name: which one is meant is not guessed
+    linked.add_page(
+        "male (another)",
+        {"id": "sGenderManAbc13", "label": "male", "schema": "Gender Types", "statements": {}},
+    )
+    twice = (await preview_of(client, workspace.id, run_id, version)).json()
+    assert twice["rules"][1]["counts"] == {"not_found": 1, "refused": 1}
 
 
 async def test_an_edit_in_between_is_a_conflict_and_the_dry_run_has_the_last_word(

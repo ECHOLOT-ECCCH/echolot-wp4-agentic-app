@@ -1339,3 +1339,21 @@ three questions, the owner answered:
   apply to it: removing a required value is refused (a `required` warning), as any change with a
   violation on its field is.
 
+## 2026-12-03 Links by the mapping, as built (M7.12)
+
+- **A link's row** names the record it points to by its value: its name (NeoWiki's label
+  search, exact and case-blind; two records of one name are not guessed between, the change is
+  refused) or one of its fields (`find_by`, e.g. `Equivalent`: that Schema's records are read
+  once per preview or write-back). `if_none: create` makes a missing record on a page of its
+  own, titled by its name (`create` holds its values, "Label" required when it is found by a
+  field), once however many records ask for it. `target` says which Schema when a link can
+  point to several. A new link has no relation ID: NeoWiki makes one; kept links keep theirs.
+- **The preview asks NeoWiki** which records the values name, with the user's account: the only
+  requests a preview makes. It counts a record to create once; the records after it link to it,
+  as they will when written.
+- **Live comparison by record.** Before writing a link, the write compares the records NeoWiki
+  links to now with those it would link to, so that a second write-back from the same import
+  finds them already there.
+- **The import keeps the linked Schemas** (29 for a Person on the test wiki) with the file, for
+  the mapping's rows to be checked without asking NeoWiki.
+

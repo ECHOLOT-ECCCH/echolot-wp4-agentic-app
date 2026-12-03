@@ -18,7 +18,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from echolot_app.db import Author, NeoWikiMapping
 from echolot_app.neowiki.models import STRING_LIST_TYPES, PropertyDefinition, Schema, Statement
-from echolot_app.neowiki.records import PATH, normal_path
+from echolot_app.neowiki.records import LABEL, PATH, normal_path
 
 MAX_ROWS = 100
 _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
@@ -69,6 +69,36 @@ class MappingRow(BaseModel):
         description="When the value comes out empty: leave the field alone, or remove what it "
         "holds.",
     )
+    # a link to records on other pages (docs/PLAN.md M7.12)
+    target: str | None = Field(
+        default=None,
+        max_length=255,
+        description="For a link that can point to records of several Schemas: which one.",
+    )
+    find_by: str = Field(
+        default=LABEL,
+        max_length=255,
+        description='For a link: how the record it points to is found, by its name ("Label") or '
+        'by one of its fields ("Equivalent"); the value is what that name or field holds.',
+    )
+    if_none: Literal["skip", "create"] = Field(
+        default="skip",
+        description="For a link: when no record is found, leave the field alone, or create the "
+        "record (once, however many records ask for it).",
+    )
+    create: dict[str, str] = Field(
+        default_factory=dict,
+        description="For a link that creates its record: the new record's values by field, as "
+        'templates; "Label" is its name (the value itself when it is found by name).',
+    )
+
+    def stored(self) -> dict[str, Any]:
+        """The row as kept and shown: the field, its value and what to do when it holds one or
+        comes out empty, and a link's options when it uses them."""
+        found = self.model_dump()
+        link = {"target", "find_by", "if_none", "create"}
+        defaults = MappingRow(field=self.field).model_dump()
+        return {k: v for k, v in found.items() if k not in link or v != defaults[k]}
 
 
 class MappingIn(BaseModel):
@@ -90,7 +120,7 @@ class Step:
 @dataclass(frozen=True)
 class Target:
     """Where a row's field is: the parts on the way from the record, and the property of the
-    Subject that holds it."""
+    Subject that holds it; for a link, the Schema of the records it points to."""
 
     field: str
     kind: Literal["value", "link", "part"]
@@ -98,6 +128,7 @@ class Target:
     schema: str
     property: str
     definition: PropertyDefinition
+    linked: str | None = None
 
 
 def resolve(field: str, schema_name: str, schemas: dict[str, Schema]) -> Target:
@@ -155,10 +186,16 @@ def check_rows(
             problems.append(f"row {i} ({row.field}): {exc}")
             continue
         if target.kind == "link":
-            problems.append(f"row {i} ({row.field}): writing links comes with M7.12")
+            found = _check_link(row, target, schemas)
+            if isinstance(found, str):
+                problems.append(f"row {i} ({row.field}): {found}")
+            else:
+                target = found
         elif target.kind == "part":
             problems.append(f"row {i} ({row.field}): writing parts comes with M7.13")
-        elif not row.value.strip() and row.if_empty != "remove":
+        elif row.create or row.if_none == "create" or row.find_by != LABEL or row.target:
+            problems.append(f"row {i} ({row.field}): only a link finds or creates records")
+        if target.kind != "part" and not row.value.strip() and row.if_empty != "remove":
             problems.append(f"row {i} ({row.field}): no value, and nothing to remove")
         key = (target.steps, target.property)
         if key in seen:
@@ -170,11 +207,37 @@ def check_rows(
     return targets
 
 
+def _check_link(row: MappingRow, target: Target, schemas: dict[str, Schema]) -> Target | str:
+    """The linked Schema, the field its records are found by, and those a new one gets."""
+    allowed = target.definition.target_schemas
+    linked = row.target or (allowed[0] if len(allowed) == 1 else None)
+    if linked is None:
+        return f"links to records of {', '.join(allowed) or 'any Schema'}: say which in target"
+    if allowed and linked not in allowed:
+        return f"links to {', '.join(allowed)}, not {linked}"
+    schema = schemas.get(linked)
+    if schema is None:
+        return f"the Schema {linked} is not known"
+    for name, what in [
+        (row.find_by, "find its records by"),
+        *((k, "create them with") for k in row.create),
+    ]:
+        if name == LABEL:
+            continue
+        definition = schema.property_definitions.get(name)
+        if definition is None or definition.type == "relation":
+            return f"{linked} has no field {name!r} to {what}"
+    if row.if_none == "create" and row.find_by != LABEL and LABEL not in row.create:
+        return "a record it creates needs its name: give create a Label"
+    return replace(target, linked=linked)
+
+
 def check_names(rows: list[MappingRow], columns: list[str], paths: list[str]) -> None:
     """Every name in the templates is one of the run's output columns or a field of its
     records."""
     known = set(columns) | set(paths)
-    names = {n for row in rows for n in names_in(row.value)}
+    templates = [t for row in rows for t in (row.value, *row.create.values())]
+    names = {n for template in templates for n in names_in(template)}
     unknown = sorted(n for n in names if n not in known and normal_path(n) not in known)
     if unknown:
         raise MappingError(
@@ -279,7 +342,7 @@ async def save_mapping(
         workspace_id=workspace_id,
         version=(latest or 0) + 1,
         schema_name=data.schema_name,
-        rows=[row.model_dump() for row in data.rows],
+        rows=[row.stored() for row in data.rows],
         note=data.note,
         author=author.value,
     )

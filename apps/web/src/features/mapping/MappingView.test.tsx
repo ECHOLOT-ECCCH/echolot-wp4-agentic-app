@@ -80,13 +80,13 @@ describe('the mapping', () => {
     const editor = await screen.findByTestId('mapping-editor')
     fireEvent.click(within(editor).getByRole('button', { name: 'Add a row' }))
     const field = await within(editor).findByLabelText('Row 2: field')
-    // the record's own values and its parts' fields; not the link
+    // the record's own values, its parts' fields and its links
     await waitFor(() =>
       expect(
         within(field)
           .getAllByRole('option')
           .map((o) => o.textContent),
-      ).toEqual(['a field…', 'Name (text)', 'Equivalent (url)']),
+      ).toEqual(['a field…', 'Name (text)', 'Equivalent (url)', 'Gender (link to Gender Types)']),
     )
     fireEvent.change(field, { target: { value: 'Name' } })
     fireEvent.change(within(editor).getByLabelText('Row 2: value'), { target: { value: '{name}' } })
@@ -107,6 +107,49 @@ describe('the mapping', () => {
       schema_name: 'Person',
       rows: [equivalent, name],
       note: 'names too',
+    })
+  })
+
+  it('says how a link finds its record, and what a missing one is created with', async () => {
+    const { calls } = mockApi([
+      {
+        path: '/api/neowiki/schemas/Person',
+        body: { ...shape, linked_records: { 'Gender Types': ['URL (url)'] } },
+      },
+      { method: 'POST', path: BASE, status: 201, body: mapping(2, [equivalent]) },
+      { path: BASE, body: [mapping(1, [equivalent])] },
+    ])
+    renderWithProviders(<MappingView workspaceId="w1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const editor = await screen.findByTestId('mapping-editor')
+    const field = within(editor).getByLabelText('Row 1: field')
+    await waitFor(() => expect(within(field).getAllByRole('option')).toHaveLength(4))
+    fireEvent.change(field, { target: { value: 'Gender' } })
+    fireEvent.change(within(editor).getByLabelText('Row 1: value'), {
+      target: { value: 'http://www.wikidata.org/entity/{gender_qid}' },
+    })
+    fireEvent.change(within(editor).getByLabelText('Row 1: find by'), { target: { value: 'URL' } })
+    fireEvent.change(within(editor).getByLabelText('Row 1: if there is none'), {
+      target: { value: 'create' },
+    })
+    fireEvent.change(within(editor).getByLabelText('Row 1: new Label'), {
+      target: { value: '{gender}' },
+    })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save as new version' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
+      schema_name: 'Person',
+      rows: [
+        {
+          field: 'Gender',
+          value: 'http://www.wikidata.org/entity/{gender_qid}',
+          if_set: 'keep',
+          if_empty: 'skip',
+          find_by: 'URL',
+          if_none: 'create',
+          create: { Label: '{gender}' },
+        },
+      ],
     })
   })
 

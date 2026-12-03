@@ -228,3 +228,21 @@ class WriteResult(_Wire):
     subject_id: str | None = Field(None, alias="subjectId")
     violations: list[Violation] = Field(default_factory=list)
     subject: Subject | None = None
+
+
+class SubjectLabel(_Wire):
+    """One answer of ``GET subject-labels``: a record found by its name."""
+
+    id: str
+    label: str | None = None
+    page_title: str | None = Field(None, alias="pageTitle")
+
+
+class CreatedSubject(_Wire):
+    """NeoWiki's answer to creating a record on a page of its own (``POST subjects``)."""
+
+    status: str
+    subject_id: str = Field(alias="subjectId")
+    page_id: int | None = Field(None, alias="pageId")
+    page_title: str | None = Field(None, alias="pageTitle")
+    violations: list[Violation] = Field(default_factory=list)

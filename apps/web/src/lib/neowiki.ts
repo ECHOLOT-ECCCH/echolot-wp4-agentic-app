@@ -22,21 +22,24 @@ export const OUTCOME_LABELS: Record<NeoWikiOutcome, string> = {
   replace: 'to replace',
   add: 'to add',
   remove: 'to remove',
+  create: 'to create',
   written: 'written',
   replaced: 'replaced',
   added: 'added',
   removed: 'removed',
+  created: 'created',
   same: 'already so',
   different: 'holding another value, kept',
   no_value: 'no value',
   missing: 'not in the record',
+  not_found: 'no such record',
   conflict: 'changed since the import',
   refused: 'refused',
   failed: 'failed',
 }
 
 /** The outcomes that would write. */
-export const PENDING_OUTCOMES = ['write', 'replace', 'add', 'remove']
+export const PENDING_OUTCOMES = ['write', 'replace', 'add', 'remove', 'create']
 
 export function outcomeLabel(outcome: string): string {
   return OUTCOME_LABELS[outcome as NeoWikiOutcome] ?? outcome
@@ -72,23 +75,47 @@ export interface MappableField {
   path: string
   type: string
   multiple: boolean
+  /** A link's: the Schemas of the records it points to. */
+  links?: string[]
 }
 
-/** The fields of a Schema's records a mapping can write values to: the record's own and its
- *  parts' (a Person's "Name" is its Name part's name), by path. */
+/** The fields of a Schema's records a mapping can write to, by path: the record's own values,
+ *  its parts' (a Person's "Name" is its Name part's name), and its links (M7.12). */
 export function mappableFields(shape: NeoWikiSchemaShape): MappableField[] {
   const found: MappableField[] = []
   const walk = (properties: NeoWikiShapeProperty[]) => {
     for (const p of properties) {
+      const path = p.column ?? p.name
       if (p.type !== 'relation') {
-        found.push({ path: p.column ?? p.name, type: p.type, multiple: Boolean(p.multiple) })
-      } else if (p.fields) {
-        walk(p.fields)
+        found.push({ path, type: p.type, multiple: Boolean(p.multiple) })
+        continue
       }
+      if (p.links_to) {
+        found.push({ path, type: 'link', multiple: Boolean(p.multiple), links: p.links_to })
+      }
+      if (p.fields) walk(p.fields)
     }
   }
   walk(shape.properties)
   return found.filter((f, i) => found.findIndex((g) => g.path === f.path) === i)
+}
+
+/** A linked Schema's own fields, which its records can be found by or created with: from the
+ *  shape's `linked_records` ("URL (url)"; links of its own, "Located in (→ Place)", left out). */
+export function linkedFields(shape: NeoWikiSchemaShape, schema: string): string[] {
+  return (shape.linked_records[schema] ?? [])
+    .filter((f) => !f.includes('(→'))
+    .map((f) => f.replace(/ \([^()]*\)$/, ''))
+}
+
+/** How a link's row finds its record, for the mapping's table. */
+export function linkText(row: MappingRow): string {
+  const by = !row.find_by || row.find_by === 'Label' ? 'by its name' : `by its ${row.find_by}`
+  const create = Object.entries(row.create ?? {})
+    .map(([k, v]) => `${k} ${v}`)
+    .join(', ')
+  const none = row.if_none === 'create' ? `; none: create it${create ? ` (${create})` : ''}` : ''
+  return `the ${row.target ? `${row.target} ` : ''}record found ${by}${none}`
 }
 
 /** Where a user makes the bot password the app signs in with. */

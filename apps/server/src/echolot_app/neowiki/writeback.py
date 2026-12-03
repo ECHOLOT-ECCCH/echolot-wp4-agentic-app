@@ -37,6 +37,7 @@ from echolot_app import tree
 from echolot_app.db import File, FileKind, NeoWikiMapping, NeoWikiWriteback, Run, utcnow
 from echolot_app.neowiki.check import RecordCheck
 from echolot_app.neowiki.client import NeoWikiClient, NeoWikiError
+from echolot_app.neowiki.links import LinkFinder
 from echolot_app.neowiki.mapping import (
     MappingError,
     MappingRow,
@@ -66,7 +67,15 @@ if TYPE_CHECKING:  # the state builds the agent, whose tools use this module
 log = structlog.get_logger(__name__)
 
 # what a change would do, and what it did once written
-PENDING = {"write": "written", "replace": "replaced", "add": "added", "remove": "removed"}
+PENDING = {
+    "write": "written",
+    "replace": "replaced",
+    "add": "added",
+    "remove": "removed",
+    "create": "created",
+}
+# a link to a record the write-back creates, until it is made
+NEW = "new:"
 # a value judged from the import: a write-back reads again only what it would change
 AT_IMPORT = "NeoWiki had this value when the records were imported"
 # the order the counts are told in
@@ -75,14 +84,17 @@ OUTCOMES = [
     "replace",
     "add",
     "remove",
+    "create",
     "written",
     "replaced",
     "added",
     "removed",
+    "created",
     "same",
     "different",
     "no_value",
     "missing",
+    "not_found",
     "conflict",
     "refused",
     "failed",
@@ -110,9 +122,11 @@ class Change:
     reason: str = ""
     violations: list[str] = dataclasses.field(default_factory=list)
     diff_url: str | None = None
-    # for the write: the value as imported, and the Statement to write (none to remove)
+    # for the write: the value as imported, the Statement to write (none to remove), and the
+    # records a link needs created first
     imported: Any = None
     statement: dict[str, Any] | None = None
+    creates: list[dict[str, Any]] = dataclasses.field(default_factory=list)
 
     def pending(self) -> bool:
         """Whether it would write (``property`` is a field here, so this is no property)."""
@@ -121,8 +135,8 @@ class Change:
     def shown(self) -> dict[str, Any]:
         """The change for the preview, the agent and the browser."""
         found = asdict(self)
-        found.pop("imported")
-        found.pop("statement")
+        for internal in ("imported", "statement", "creates"):
+            found.pop(internal)
         return found
 
     def report_line(self) -> dict[str, Any]:
@@ -144,15 +158,28 @@ class Change:
 
 
 class Planner:
-    """The changes a mapping asks of each record, as of the import."""
+    """The changes a mapping asks of each record, as of the import. Links need ``finder``: the
+    records they point to are found in NeoWiki."""
 
-    def __init__(self, rows: list[MappingRow], targets: list[Target], schemas: dict[str, Schema]):
+    def __init__(
+        self,
+        rows: list[MappingRow],
+        targets: list[Target],
+        schemas: dict[str, Schema],
+        finder: LinkFinder | None = None,
+        *,
+        preview: bool = False,
+    ):
         self.rows = rows
         self.targets = targets
         self.schemas = schemas
+        self.finder = finder
         self._checks: dict[str, RecordCheck] = {}
+        # in a preview, the records a link would create, so that the next records asking for
+        # one link to it, as they will when it is written
+        self._planned: dict[tuple[str, str, str], str] | None = {} if preview else None
 
-    def plan(self, result: dict[str, Any]) -> list[Change]:
+    async def plan(self, result: dict[str, Any]) -> list[Change]:
         record: dict[str, Any] = result.get("input") or {}
         output: dict[str, Any] = result.get("output") or {}
         origin = record.get(HIDDEN) or {}
@@ -176,6 +203,8 @@ class Planner:
                 change.reason = "the record has no NeoWiki Subject"
             elif result.get("status") == "error":
                 change.outcome, change.reason = "no_value", "the script failed on this record"
+            elif target.kind == "link":
+                await self._plan_link(change, record, row, target, lookup)
             else:
                 self._plan(change, record, row, target, lookup)
         return changes
@@ -240,6 +269,153 @@ class Planner:
         change.after = after
         self._check(change, target, statement)
 
+    async def _plan_link(
+        self,
+        change: Change,
+        record: dict[str, Any],
+        row: MappingRow,
+        target: Target,
+        lookup: Any,
+    ) -> None:
+        """A link: the records its value names, found in NeoWiki (or to be created), against
+        those the field links to."""
+        node, why = holder(record, target)
+        if node is None:
+            change.reason = why
+            return
+        origin = node.get(HIDDEN) or {}
+        change.subject, change.schema_name, change.property = (
+            origin.get("subject"),
+            target.schema,
+            target.property,
+        )
+        change.imported = (origin.get("statements") or {}).get(target.property)
+        relations = [r for r in change.imported or [] if isinstance(r, dict) and r.get("target")]
+        before = [str(r["target"]) for r in relations]
+        names = {
+            (n.get(HIDDEN) or {}).get("subject"): n.get(LABEL)
+            for n in node.get(target.property) or []
+            if isinstance(n, dict)
+        }
+        change.before = [str(names.get(t) or t) for t in before]
+        try:
+            wanted = fill(row.value, lookup)
+        except MappingError as exc:
+            change.outcome, change.reason = "refused", str(exc)
+            return
+        if not wanted:
+            if row.if_empty == "skip":
+                change.outcome, change.reason = "no_value", f"no value for {row.value}"
+            elif before:
+                change.outcome = "remove"
+            else:
+                change.outcome, change.reason = "same", "NeoWiki links to no record there"
+            self._check(change, target, None)
+            return
+        assert self.finder is not None and target.linked is not None
+        found = await self._targets(change, row, target.linked, wanted, lookup)
+        if found is None:
+            return
+        ids, labels = found
+        if not before:
+            change.outcome, final = "write", ids
+        elif set(ids) == set(before):
+            change.outcome, change.reason, change.after = "same", AT_IMPORT, change.before
+            return
+        elif row.if_set == "add":
+            if set(ids) <= set(before):
+                change.outcome, change.reason, change.after = "same", AT_IMPORT, change.before
+                return
+            if not target.definition.is_multiple:
+                change.outcome = "different"
+                change.reason = f"{target.property} links to one record: {', '.join(change.before)}"
+                return
+            change.outcome, final = "add", [*before, *(i for i in ids if i not in before)]
+        elif row.if_set == "replace":
+            change.outcome, final = "replace", ids
+        else:
+            change.outcome = "different"
+            change.reason = f"NeoWiki links to {', '.join(change.before)}"
+            return
+        label_of = dict(zip(ids, labels, strict=True)) | dict(
+            zip(before, change.before, strict=True)
+        )
+        change.after = [label_of.get(i, i) for i in final]
+        kept = {str(r["target"]): r for r in relations}
+        statement = Statement.of(
+            "relation",
+            [{"id": kept[i]["id"], "target": i} if i in kept else {"target": i} for i in final],
+        )
+        if change.creates:
+            change.outcome = "create"
+            change.reason = "creates " + ", ".join(
+                f"{target.linked} '{c['label']}'" for c in change.creates
+            )
+        self._check(change, target, statement)
+
+    async def _targets(
+        self, change: Change, row: MappingRow, linked: str, wanted: list[str], lookup: Any
+    ) -> tuple[list[str], list[str]] | None:
+        """The IDs and names of the records the values name; a record not found is one to
+        create, when the row says so."""
+        assert self.finder is not None
+        ids: list[str] = []
+        labels: list[str] = []
+        for value in wanted:
+            found = await self.finder.find(linked, row.find_by, value)
+            if len(found) > 1:
+                change.outcome = "refused"
+                change.reason = f"{len(found)} {linked} records with {row.find_by} {value}"
+                return None
+            if found:
+                ids.append(found[0])
+                labels.append(self.finder.label(found[0]) or value)
+                continue
+            if row.if_none == "skip":
+                change.outcome = "not_found"
+                change.reason = f"no {linked} record with {row.find_by} {value}"
+                return None
+            planned = (linked, row.find_by, value)
+            if self._planned is not None and planned in self._planned:
+                ids.append(NEW + value)
+                labels.append(self._planned[planned])
+                continue
+            try:
+                made = self._new_record(row, linked, value, lookup)
+            except MappingError as exc:
+                change.outcome, change.reason = "refused", str(exc)
+                return None
+            change.creates.append(made)
+            if self._planned is not None:
+                self._planned[planned] = made["label"]
+            ids.append(NEW + value)
+            labels.append(made["label"])
+        return ids, labels
+
+    def _new_record(self, row: MappingRow, linked: str, value: str, lookup: Any) -> dict[str, Any]:
+        """What a link's missing record is created with: its name and its values."""
+        schema = self.schemas[linked]
+        named = fill(row.create.get(LABEL, ""), lookup) if LABEL in row.create else []
+        label = named[0] if named else value
+        statements: dict[str, Any] = {}
+        for name, template in row.create.items():
+            if name == LABEL:
+                continue
+            texts = fill(template, lookup)
+            if texts:
+                definition = schema.property_definitions[name]
+                statements[name] = statement_for(definition, texts).wire()
+        if row.find_by != LABEL and row.find_by not in statements:
+            definition = schema.property_definitions[row.find_by]
+            statements[row.find_by] = statement_for(definition, [value]).wire()
+        return {
+            "schema": linked,
+            "find_by": row.find_by,
+            "value": value,
+            "label": label,
+            "statements": statements,
+        }
+
     def _check(self, change: Change, target: Target, statement: Statement | None) -> None:
         """The Schema's rules for a change that would write: any violation on the field,
         warnings included, refuses it."""
@@ -298,21 +474,29 @@ async def preview(
     workspace_id: uuid.UUID,
     run_id: uuid.UUID,
     version: int | None = None,
+    user_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """What a write-back by this version of the mapping (the latest without one) would do, as
-    of the import: no request to NeoWiki. The write checks every change again."""
+    of the import. Only links ask NeoWiki anything, with the user's account: which records
+    their values name. The write checks every change again."""
     plan = await _plan(state, db, workspace_id, run_id, version)
     origin = plan.input_file.meta["neowiki"]
     schemas = _imported_schemas(origin)
-    planner = Planner(plan.rows, _targets(plan, schemas), schemas)
-    by_record = [planner.plan(r) for r in plan.results]
+    targets = _targets(plan, schemas)
+    if any(t.kind == "link" for t in targets):
+        async with signed_in(state, db, user_id) as client:
+            planner = Planner(plan.rows, targets, schemas, LinkFinder(client), preview=True)
+            by_record = [await planner.plan(r) for r in plan.results]
+    else:
+        planner = Planner(plan.rows, targets, schemas)
+        by_record = [await planner.plan(r) for r in plan.results]
     records = {r["row"]: r["input"] for r in plan.results}
     changes = [c for found in by_record for c in found]
     return {
         "wiki": origin.get("wiki"),
         "schema_name": plan.mapping.schema_name,
         "mapping_version": plan.mapping.version,
-        "rows": [r.model_dump() for r in plan.rows],
+        "rows": [r.stored() for r in plan.rows],
         "records": len(by_record),
         "changes": len(changes),
         "counts": counted(changes),
@@ -362,7 +546,7 @@ async def start_writeback(
         mapping={
             "version": plan.mapping.version,
             "schema_name": plan.mapping.schema_name,
-            "rows": [r.model_dump() for r in plan.rows],
+            "rows": [r.stored() for r in plan.rows],
         },
     )
     db.add(writeback)
@@ -419,12 +603,14 @@ async def _write(state: AppState, db: AsyncSession, writeback: NeoWikiWriteback)
     async with signed_in(state, db, writeback.user_id) as client:
         # the Schemas as they are now: NeoWiki's rules for what is written today
         schemas = await read_schemas(client, snapshot["schema_name"])
-        planner = Planner(rows, check_rows(rows, snapshot["schema_name"], schemas), schemas)
+        finder = LinkFinder(client)
+        targets = check_rows(rows, snapshot["schema_name"], schemas)
+        planner = Planner(rows, targets, schemas, finder)
         writeback.total = len(plan.results)
         await db.commit()
         for done, result in enumerate(plan.results, start=1):
-            found = planner.plan(result)
-            await _write_record(client, found, comment, state.neowiki_pace_s)
+            found = await planner.plan(result)
+            await _write_record(client, finder, found, comment, state.neowiki_pace_s)
             changes += found
             writeback.done = done
             writeback.counts = counted(changes)
@@ -446,7 +632,11 @@ async def _write(state: AppState, db: AsyncSession, writeback: NeoWikiWriteback)
 
 
 async def _write_record(
-    client: NeoWikiClient, changes: list[Change], comment: str, pace_s: float
+    client: NeoWikiClient,
+    finder: LinkFinder,
+    changes: list[Change],
+    comment: str,
+    pace_s: float,
 ) -> None:
     """The record's pending changes, Subject by Subject: read again, compared with the import,
     dry-run by NeoWiki with all of the Subject's new values, then written one Statement at a
@@ -470,10 +660,18 @@ async def _write_record(
                 ready.append(change)
                 continue
             kind = current.statements[change.property].property_type if live else ""
-            if set(texts_of(live, kind)) == set(change.after):
+            if _now_so(change, live, kind):
                 change.outcome, change.reason = "same", "NeoWiki has this value"
             else:
                 change.outcome, change.reason = "conflict", "changed in NeoWiki since the import"
+        if not ready:
+            continue
+        for change in list(ready):
+            try:
+                await _create_records(finder, change, comment)
+            except NeoWikiError as exc:
+                change.outcome, change.reason = "failed", f"creating the linked record: {exc}"
+                ready.remove(change)
         if not ready:
             continue
         statements = dict(current.statements)
@@ -492,6 +690,37 @@ async def _write_record(
         for change in ready:
             await _write_change(client, change, violations, comment)
             await asyncio.sleep(pace_s)
+
+
+def _now_so(change: Change, live: Any, kind: str) -> bool:
+    """Whether NeoWiki has, now, what the change would write: the same values, or links to the
+    same records."""
+    if change.statement is None:
+        return not live
+    wanted = change.statement["value"]
+    if change.statement.get("propertyType") == "relation":
+        now = {r.get("target") for r in live or [] if isinstance(r, dict)}
+        return now == {r.get("target") for r in wanted if isinstance(r, dict)}
+    return set(texts_of(live, kind)) == set(change.after)
+
+
+async def _create_records(finder: LinkFinder, change: Change, comment: str) -> None:
+    """The records a link points to that do not exist yet, made once each; the link's Statement
+    then points at them."""
+    made: dict[str, str] = {}
+    for new in change.creates:
+        statements = {k: Statement.model_validate(v) for k, v in new["statements"].items()}
+        made[NEW + new["value"]] = await finder.create(
+            new["schema"], new["find_by"], new["value"], new["label"], statements, comment=comment
+        )
+    if made and change.statement is not None:
+        change.statement = {
+            **change.statement,
+            "value": [
+                {**r, "target": made.get(r["target"], r["target"])}
+                for r in change.statement["value"]
+            ],
+        }
 
 
 async def _write_change(

@@ -4,6 +4,8 @@ import {
   botPasswordsUrl,
   countsText,
   ENTITY_TEMPLATE,
+  linkedFields,
+  linkText,
   mappableFields,
   pendingCount,
   violationText,
@@ -54,11 +56,27 @@ const person: NeoWikiSchemaShape = {
 
 describe('neowiki helpers', () => {
   it('offers the record’s own values and its parts’ fields to a mapping, by path', () => {
-    expect(mappableFields(person).map((f) => f.path)).toEqual([
-      'Name',
-      'Equivalent',
-      'Birth · Date',
+    expect(mappableFields(person).map((f) => [f.path, f.links ?? f.type])).toEqual([
+      ['Name', 'text'],
+      ['Equivalent', 'url'],
+      ['Birth · Date', 'date'],
+      ['Birth · Location of Birth', ['Place']],
+      ['Gender', ['Gender Types']],
     ])
+  })
+
+  it('finds a linked record by its name or its own values, and says so', () => {
+    const shape = {
+      ...person,
+      linked_records: { Place: ['Equivalent (url)', 'Located in (→ Place)'] },
+    }
+    expect(linkedFields(shape, 'Place')).toEqual(['Equivalent'])
+    expect(linkedFields(shape, 'Gender Types')).toEqual([])
+    const row = { field: 'Gender', value: '{gender}', if_set: 'keep', if_empty: 'skip' } as const
+    expect(linkText(row)).toBe('the record found by its name')
+    expect(
+      linkText({ ...row, find_by: 'Equivalent', if_none: 'create', create: { Label: '{place}' } }),
+    ).toBe('the record found by its Equivalent; none: create it (Label {place})')
   })
 
   it('names the outcomes in a fixed order, and counts what would be written', () => {

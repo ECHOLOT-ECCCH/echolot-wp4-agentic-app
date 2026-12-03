@@ -306,14 +306,17 @@ export type NeoWikiOutcome =
   | 'replace'
   | 'add'
   | 'remove'
+  | 'create'
   | 'written'
   | 'replaced'
   | 'added'
   | 'removed'
+  | 'created'
   | 'same'
   | 'different'
   | 'no_value'
   | 'missing'
+  | 'not_found'
   | 'conflict'
   | 'refused'
   | 'failed'
@@ -357,6 +360,14 @@ export interface MappingRow {
   value: string
   if_set: 'keep' | 'replace' | 'add'
   if_empty: 'skip' | 'remove'
+  /** A link (M7.12): the Schema of the records it points to, when it can point to several. */
+  target?: string | null
+  /** A link: how its record is found, "Label" (by name) or one of the record's fields. */
+  find_by?: string
+  /** A link: when no record is found, leave the field alone or create the record. */
+  if_none?: 'skip' | 'create'
+  /** A link that creates its record: the new record's values by field ("Label" its name). */
+  create?: Record<string, string>
 }
 
 /** A version of the workspace's mapping: where a write-back puts values in NeoWiki. */

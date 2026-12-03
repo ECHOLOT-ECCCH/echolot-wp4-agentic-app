@@ -177,10 +177,14 @@ async def preview_writeback(
     run_id: uuid.UUID,
     body: NeoWikiWriteBackIn,
     db: DbSession,
+    user: CurrentUser,
     state: State,
 ) -> NeoWikiPreviewOut:
+    """What a write-back would do; links are looked up in NeoWiki with the user's account."""
     with answers():
-        found = await writeback.preview(state, db, workspace_id, run_id, body.mapping_version)
+        found = await writeback.preview(
+            state, db, workspace_id, run_id, body.mapping_version, user.id
+        )
     return NeoWikiPreviewOut.model_validate(found)
 
 

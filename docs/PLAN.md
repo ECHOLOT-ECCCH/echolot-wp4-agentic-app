@@ -45,10 +45,9 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.12 and M7.13, links and parts by the mapping (owner, 2026-12-03; section 12h,
-  DECISIONS 2026-12-03 "Records as trees, and a mapping that writes any field"; M7.10, records
-  as trees, and M7.11, the mapping, done). M7.8, the owner's acceptance of the round trip,
-  follows them. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
+- Next task: M7.13, parts by the mapping (owner, 2026-12-03; section 12h, DECISIONS 2026-12-03
+  "Records as trees, and a mapping that writes any field"; M7.10 records as trees, M7.11 the
+  mapping, M7.12 links, done). M7.8, the owner's acceptance of the round trip, follows it. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
   sample takes 5.7 s, 200 records 53 s. Finding for the owner: ECHOLOT returned no candidate for
@@ -1099,11 +1098,16 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   mapping and its preview. On the test wiki through a local instance: Pío Baroja's `Equivalent`
   written and his Name part's name replaced in 2.1 s, read back; a second write-back wrote
   nothing; the name put back from a fresh import.)
-- [ ] M7.12 Links by the mapping. A link's target found by name (`subject-labels`) or by one of
+- [x] M7.12 Links by the mapping. A link's target found by name (`subject-labels`) or by one of
   its fields (that Schema's records read once per write-back); a missing one created when the
   row says so, once however many records ask for it (`POST subjects`); a link added, replaced or
   removed. Acceptance: tests against the fake; on the test wiki, Persons linked to an existing
-  Place and to one the write-back created.
+  Place and to one the write-back created. (Done 2026-12-03: `neowiki/links.py`, a link's row
+  with `find_by`, `if_none`, `create` and `target`; the import keeps the linked Schemas; the
+  preview looks links up with the user's account. The test wiki's Persons have no Birth part
+  yet (M7.13 adds parts), so the check used Nationality: Joan Miró and Pablo Picasso linked to a
+  "Spanish" Nationality Types record found by its URL, created once in 2.1 s; a second import
+  and write-back found it and wrote nothing.)
 - [ ] M7.13 Parts by the mapping. A part added, the one its matching fields pick updated, or
   removed; a part on the way to a value created when the record lacks it. Acceptance: tests
   against the fake; on the test wiki, a Person given an Identifier and a Birth.

@@ -9,6 +9,8 @@ import {
   ENTITY_TEMPLATE,
   IF_EMPTY_LABELS,
   IF_SET_LABELS,
+  linkedFields,
+  linkText,
   mappableFields,
   type MappableField,
 } from '@/lib/neowiki'
@@ -112,7 +114,12 @@ function MappingTable({ rows }: { rows: MappingRow[] }) {
         {rows.map((row, i) => (
           <tr key={i}>
             <td className={`${cell} font-medium`}>{row.field}</td>
-            <td className={`${cell} font-mono break-all`}>{row.value || '—'}</td>
+            <td className={`${cell} break-all`}>
+              <span className="font-mono">{row.value || '—'}</span>
+              {(row.find_by || row.if_none || row.target) && (
+                <span className="text-muted-foreground block">{linkText(row)}</span>
+              )}
+            </td>
             <td className={cell}>{IF_SET_LABELS[row.if_set]}</td>
             <td className={cell}>{IF_EMPTY_LABELS[row.if_empty]}</td>
           </tr>
@@ -228,6 +235,7 @@ function MappingEditor({
               index={i}
               row={row}
               fields={shape.isPending ? null : fields}
+              linked={(name) => (shape.data ? linkedFields(shape.data, name) : [])}
               onChange={(next) => change(i, next)}
               onRemove={() => setRows((current) => current.filter((_, j) => j !== i))}
             />
@@ -272,6 +280,7 @@ function RowEditor({
   index,
   row,
   fields,
+  linked,
   onChange,
   onRemove,
 }: {
@@ -279,11 +288,14 @@ function RowEditor({
   row: MappingRow
   /** The Schema's fields; null while they load; none when they cannot be read. */
   fields: MappableField[] | null
+  /** A linked Schema's fields, to find and create its records by. */
+  linked: (schema: string) => string[]
   onChange: (next: Partial<MappingRow>) => void
   onRemove: () => void
 }) {
   const label = `Row ${index + 1}`
   const known = (fields ?? []).some((f) => f.path === row.field)
+  const link = (fields ?? []).find((f) => f.path === row.field)?.links
   return (
     <fieldset
       aria-label={label}
@@ -306,7 +318,7 @@ function RowEditor({
           {!known && row.field && <option value={row.field}>{row.field}</option>}
           {fields.map((f) => (
             <option key={f.path} value={f.path}>
-              {f.path} ({f.type})
+              {f.path} ({f.links ? `link to ${f.links.join(', ')}` : f.type})
             </option>
           ))}
         </select>
@@ -367,6 +379,100 @@ function RowEditor({
           <Trash2Icon />
         </Button>
       </div>
+      {link && (
+        <LinkOptions label={label} row={row} links={link} linked={linked} onChange={onChange} />
+      )}
     </fieldset>
+  )
+}
+
+/** A link's row: which linked Schema, how its record is found, and what a missing one is
+ *  created with. */
+function LinkOptions({
+  label,
+  row,
+  links,
+  linked,
+  onChange,
+}: {
+  label: string
+  row: MappingRow
+  links: string[]
+  linked: (schema: string) => string[]
+  onChange: (next: Partial<MappingRow>) => void
+}) {
+  const schema = row.target ?? links[0] ?? ''
+  const fields = linked(schema)
+  const create = row.create ?? {}
+  return (
+    <div className="col-span-2 flex flex-col gap-1 border-t pt-1" data-testid="link-options">
+      <div className="flex flex-wrap items-center gap-2">
+        {links.length > 1 && (
+          <label className="text-muted-foreground flex items-center gap-1">
+            records of:
+            <select
+              aria-label={`${label}: linked Schema`}
+              className={field}
+              value={schema}
+              onChange={(e) => onChange({ target: e.target.value })}
+            >
+              {links.map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="text-muted-foreground flex items-center gap-1">
+          the value is the {schema} record's:
+          <select
+            aria-label={`${label}: find by`}
+            className={field}
+            value={row.find_by ?? 'Label'}
+            onChange={(e) => onChange({ find_by: e.target.value })}
+          >
+            <option value="Label">name</option>
+            {fields.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-muted-foreground flex items-center gap-1">
+          if there is none:
+          <select
+            aria-label={`${label}: if there is none`}
+            className={field}
+            value={row.if_none ?? 'skip'}
+            onChange={(e) => onChange({ if_none: e.target.value as 'skip' | 'create' })}
+          >
+            <option value="skip">leave the field alone</option>
+            <option value="create">create the record</option>
+          </select>
+        </label>
+      </div>
+      {row.if_none === 'create' && (
+        <div className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+          {['Label', ...fields].map((f) => (
+            <label key={f} className="contents">
+              <span className="text-muted-foreground">new {f === 'Label' ? 'name' : f}</span>
+              <input
+                aria-label={`${label}: new ${f}`}
+                className={`${field} font-mono`}
+                placeholder={f === 'Label' ? '{name}' : ''}
+                value={create[f] ?? ''}
+                onChange={(e) => {
+                  const next = { ...create, [f]: e.target.value }
+                  if (!e.target.value) delete next[f]
+                  onChange({ create: next })
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
