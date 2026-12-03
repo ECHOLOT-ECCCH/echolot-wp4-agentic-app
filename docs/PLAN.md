@@ -45,7 +45,7 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.1, the NeoWiki client (section 12h). M3.4, the owner's acceptance, still needs
+- Next task: M7.2, NeoWiki accounts (section 12h). M3.4, the owner's acceptance, still needs
   a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
@@ -952,14 +952,17 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   by default; its main branch turns it on. 0.1.1 also does not refuse a write that overwrites a
   newer edit; the main branch does since 2026-11-24, for the next release.
 
-- [ ] M7.1 NeoWiki client. `apps/server/src/echolot_app/neowiki/`: pydantic models of the wire
+- [x] M7.1 NeoWiki client. `apps/server/src/echolot_app/neowiki/`: pydantic models of the wire
   format (Subjects, Statements by type, relations, Schemas with their constraints and severities,
   violations, the answers to writes) and an async httpx client: sign-in with a bot password,
   Schemas, a Schema's Subjects page by page, a Subject, a page's Subjects and revision, the dry
   run, writing one Statement. `ECHO_NEOWIKI_URL` (unset: no NeoWiki). A fake NeoWiki for tests
   (`httpx.MockTransport`) that keeps pages, revisions and Schemas and answers `required` and
   `invalid-url` the way NeoWiki does. Acceptance: tests against the fake; the client reads a real
-  NeoWiki 0.1.1.
+  NeoWiki 0.1.1. (Done 2026-12-03: 16 tests against the fake. On a test wiki with 0.1.1 the client
+  signed in with a bot password, read the 72 Schemas, the 20 Persons, a Person's page with its
+  Name and Statement, and the page's revision; the dry run answered `invalid-url` for a bare QID
+  and nothing for a Wikidata URI.)
 - [ ] M7.2 NeoWiki accounts. Settings → Keys gains the user's NeoWiki bot password (user name and
   password), encrypted like the service keys (7.11) and used only by the app: never sent to the
   runner, the model or the logs, and to the browser only as the user name. "Test" signs in.

@@ -14,7 +14,8 @@ archive. The hashes in the sections below the first commit are commits of that r
 
 | Commit | Date | What it adds | Where |
 |---|---|---|---|
-| (this commit) | 2026-12-03 | **Milestone 7 planned, the NeoWiki round trip** (owner): records out of NeoWiki, changed in the workbench, written back under the user's own account after NeoWiki's dry run; the first case, Persons' `Equivalent` from reconciliation; ACDH's full runs become milestone 8; the hash of `6f52736` filled in below | `docs/PLAN.md`, `docs/DECISIONS.md` |
+| (this commit) | 2026-12-03 | **The NeoWiki client (M7.1):** pydantic models of NeoWiki's wire format (Subjects, Statements by type, Schemas with their constraints and severities, violations, the answers to writes) and an async client: sign-in with a bot password, Schemas, a Schema's Subjects page by page, a page's Subjects and revision, the dry run, one Statement written; `ECHO_NEOWIKI_URL`; a NeoWiki 0.1.1 in memory for tests | `apps/server/src/echolot_app/neowiki/`, `settings.py`, `.env.example`, `apps/server/tests/neowiki_fake.py`, `test_neowiki_client.py` |
+| `778fb56` | 2026-12-03 | **Milestone 7 planned, the NeoWiki round trip** (owner): records out of NeoWiki, changed in the workbench, written back under the user's own account after NeoWiki's dry run; the first case, Persons' `Equivalent` from reconciliation; ACDH's full runs become milestone 8; the hash of `6f52736` filled in below | `docs/PLAN.md`, `docs/DECISIONS.md` |
 
 ## Branch `docs/fresh-start` (2026-12-03, through a pull request)
 
