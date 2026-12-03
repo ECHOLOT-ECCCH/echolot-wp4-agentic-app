@@ -1,0 +1,22 @@
+# Services a script may call through ctx.service("<name>") (docs/PLAN.md 7.7).
+# Copy to services.toml on the runner host. Secrets are not written here: key_env names the
+# environment variable holding the service's key, and the runner adds it as the auth_header.
+
+[echolot]
+url = "http://127.0.0.1:5000"
+auth_header = "X-API-Key"
+key_env = "ECHOLOT_API_KEY"
+# the run owner's own keys, entered in the app's Settings, and the header ECHOLOT reads each
+# from: wikifier needs the Wikifier key, llm_based the HiTZ key (docs/PLAN.md 7.7, 7.11)
+user_keys = { wikifier = "X-Wikifier-Key", hitz = "X-Hitz-Key" }
+concurrency = 4
+# llm_based makes six Wikidata requests per entity, and Wikidata rate-limits: when it does,
+# llm_based answers "no match" without an error
+concurrency_for = { "algorithm=llm_based" = 2 }
+# the first rule_based call after ECHOLOT starts waits while its table is indexed (over a minute
+# for the Wikidata dump), and llm_based can take minutes when Wikidata is slow
+timeout_s = 180
+# 502: Wikifier or the language model failed, safe to retry. Not 503: the algorithm is not
+# configured on that ECHOLOT, and a retry will not help
+retry_statuses = [502]
+retries = 3

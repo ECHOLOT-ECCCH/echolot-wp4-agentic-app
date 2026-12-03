@@ -1,0 +1,58 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Local data (uploads, storage, db dumps)
+data/
+*.dump
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+build/
+dist/
+htmlcov/
+.coverage
+coverage.xml
+
+# Node
+node_modules/
+apps/web/dist/
+apps/web/coverage/
+apps/web/playwright-report/
+apps/web/test-results/
+*.tsbuildinfo
+.pnpm-store/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Docker / misc
+*.log
+
+# Large legacy inputs stay local; only the mapping spec and readme are tracked
+legacy/kks/*
+!legacy/kks/spec.json
+!legacy/kks/README.md
+.DS_Store
+
+# The runner host's service list (LocalExecutor reads ./services.toml); see runner/services.example.toml
+/services.toml
+# the runner's service keys for the LocalExecutor
+/runner.env
+# deploy/: the operator's service list and keys (deploy/.env is covered by .env above)
+/deploy/config/services.toml
+/deploy/config/runner.env
+# ./install.sh: the local install's settings, keys and tables
+/deploy/local/
