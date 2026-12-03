@@ -196,6 +196,15 @@ class FakeNeoWiki:
             )
         if request.method == "GET" and parts[0] == "page" and parts[2:] == ["subjects"]:
             return self._page_subjects(int(parts[1]))
+        if request.method == "POST" and parts == ["subject-ids"]:
+            count = int(_body(request).get("count", 1))
+            return httpx.Response(200, json={"subjectIds": [self._mint() for _ in range(count)]})
+        if request.method == "POST" and parts == ["subject", "validate"]:
+            body = _body(request)
+            proposed = {"schema": body.get("schema"), "statements": body.get("statements", {})}
+            return httpx.Response(200, json={"violations": self.violations(proposed)})
+        if request.method == "PUT" and parts[0] == "subject" and len(parts) == 2:
+            return self._replace(request, parts[1])
         if request.method == "POST" and parts[0] == "subject" and parts[2:] == ["validate"]:
             body = _body(request)
             found = self.find(parts[1])
@@ -339,7 +348,11 @@ class FakeNeoWiki:
                 },
             )
         self._name_relations(statement)
-        subject["statements"][prop] = statement
+        if statement.get("value") in ([], None):
+            subject["statements"].pop(prop, None)
+        else:
+            subject["statements"][prop] = statement
+        self._drop_unreached(page_id)
         self.pages[page_id]["revision"] = next(self._revisions)
         self.writes.append(
             {
@@ -386,7 +399,7 @@ class FakeNeoWiki:
                 409, json={"message": f"The page {label} exists", "pageTitle": label}
             )
         # NeoWiki's IDs leave out 0, I, O and l
-        subject_id = "sMade" + str(next(self._made)).rjust(10, "Z")
+        subject_id = self._mint()
         main = {
             "id": subject_id,
             "label": label,
@@ -414,6 +427,78 @@ class FakeNeoWiki:
             },
         )
 
+    def _mint(self) -> str:
+        # NeoWiki's IDs leave out 0, I, O and l
+        return "sMade" + str(next(self._made)).rjust(10, "Z")
+
+    def _replace(self, request: httpx.Request, subject_id: str) -> httpx.Response:
+        """A Subject's label and Statements replaced, new parts written with it, as 0.1.1's
+        ``PUT subject/{id}``; parts nothing points to any more are removed."""
+        if not self._signed_in(request) or request.headers.get("X-CSRF-TOKEN") != self.csrf:
+            return httpx.Response(403, json={"message": "This endpoint requires a CSRF token"})
+        found = self.find(subject_id)
+        if found is None:
+            return httpx.Response(404, json={"message": f"No Subject {subject_id}"})
+        page_id, subject = found
+        body = _body(request)
+        subject["statements"] = copy.deepcopy(body.get("statements") or {})
+        if body.get("label"):
+            subject["label"] = body["label"]
+        else:
+            subject.pop("label", None)
+        for statement in subject["statements"].values():
+            self._name_relations(statement)
+        for dependent in body.get("dependentSubjects") or []:
+            stored = {
+                "id": dependent["id"],
+                "schema": dependent["schema"],
+                "host": subject_id,
+                "statements": copy.deepcopy(dependent.get("statements") or {}),
+            }
+            for statement in stored["statements"].values():
+                self._name_relations(statement)
+            self.pages[page_id]["subjects"][stored["id"]] = stored
+        self._drop_unreached(page_id)
+        self.pages[page_id]["revision"] = next(self._revisions)
+        self.writes.append(
+            {
+                "subject": subject_id,
+                "property": None,
+                "statement": None,
+                "replaced": {
+                    "statements": body.get("statements"),
+                    "dependentSubjects": body.get("dependentSubjects"),
+                },
+                "comment": body.get("comment"),
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "status": "updated",
+                "subjectId": subject_id,
+                "violations": self.violations(subject),
+                "subject": self._view(page_id, subject_id, page_fields=True),
+            },
+        )
+
+    def _drop_unreached(self, page_id: int) -> None:
+        """As NeoWiki: a part nothing on its page points to is removed."""
+        subjects = self.pages[page_id]["subjects"]
+        while True:
+            targeted = {
+                r["target"]
+                for s in subjects.values()
+                for st in s["statements"].values()
+                if st.get("propertyType") == "relation"
+                for r in st.get("value", [])
+            }
+            gone = [sid for sid, s in subjects.items() if "host" in s and sid not in targeted]
+            if not gone:
+                return
+            for sid in gone:
+                del subjects[sid]
+
     def _remove_statement(
         self, request: httpx.Request, subject_id: str, prop: str
     ) -> httpx.Response:
@@ -424,6 +509,7 @@ class FakeNeoWiki:
             return httpx.Response(404, json={"message": f"No Subject {subject_id}"})
         page_id, subject = found
         subject["statements"].pop(prop, None)
+        self._drop_unreached(page_id)
         self.pages[page_id]["revision"] = next(self._revisions)
         self.writes.append(
             {

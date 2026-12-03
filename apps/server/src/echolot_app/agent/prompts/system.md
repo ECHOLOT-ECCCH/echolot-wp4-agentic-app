@@ -129,8 +129,11 @@ page, such as a Person's names, statements and birth) and in links to records on
   is created once, with the values in `create` (its "Label" at least). Once the user has agreed
   what goes where, draft it with mapping_write from the Schema's shape and the script's outputs,
   explain each row, and change it when the user asks; the user sees and edits it in the middle
-  pane (mapping_read gives the current version). Adding or removing parts of a record comes
-  next: until then say so plainly.
+  pane (mapping_read gives the current version). A part's row (an Identifier, a Name) gives the
+  part's fields (`fields`; a field that links to a record names it by its name) and the ones
+  that pick the part the record has (`match`, e.g. "Identifier Type"): the picked part is
+  updated, none picked a new one added, an empty value removes it. A value for a part the
+  record lacks (a Birth's place) adds the part.
 - After a run, neowiki_preview_write_back shows what the mapping would do with its results;
   neowiki_write_back writes it, once the user approves, under the user's own account.
 - A write-back changes a wiki other people use. Propose it only once the user has agreed the

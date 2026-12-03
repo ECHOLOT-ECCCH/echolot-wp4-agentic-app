@@ -199,9 +199,12 @@ async def mapping_write(
     another value (keep, replace, add) and when the value comes out empty (skip, remove). A
     link (Gender, "Birth · Location of Birth") points to a record found by its name, or by one
     of its fields (find_by "Equivalent", the value its URI); if_none "create" makes a missing
-    one, once, with the values in create ("Label" at least). The rows are checked against the
-    Schema. Write it from what the user agreed, explain each row, and change it when the user
-    asks.
+    one, once, with the values in create ("Label" at least). A part (an Identifier) takes its
+    fields in fields (a field linking to a record names it by its name) and the fields that pick
+    the part the record has in match: picked, it is updated; none, a part is added; empty, it is
+    removed. A value for a part the record lacks adds the part. The rows are checked against
+    the Schema. Write it from what the user agreed, explain each row, and change it when the
+    user asks.
 
     Args:
         schema: The Schema of the records, e.g. "Person".

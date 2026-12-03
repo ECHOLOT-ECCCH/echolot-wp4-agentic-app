@@ -45,9 +45,9 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.13, parts by the mapping (owner, 2026-12-03; section 12h, DECISIONS 2026-12-03
-  "Records as trees, and a mapping that writes any field"; M7.10 records as trees, M7.11 the
-  mapping, M7.12 links, done). M7.8, the owner's acceptance of the round trip, follows it. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
+- Next task: M7.8, the owner's acceptance of the round trip, now with records as trees and the
+  mapping that writes any field (M7.10 to M7.13 done 2026-12-03; section 12h, DECISIONS
+  2026-12-03 "Records as trees, and a mapping that writes any field"). M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
   sample takes 5.7 s, 200 records 53 s. Finding for the owner: ECHOLOT returned no candidate for
@@ -1108,9 +1108,16 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   yet (M7.13 adds parts), so the check used Nationality: Joan Miró and Pablo Picasso linked to a
   "Spanish" Nationality Types record found by its URL, created once in 2.1 s; a second import
   and write-back found it and wrote nothing.)
-- [ ] M7.13 Parts by the mapping. A part added, the one its matching fields pick updated, or
+- [x] M7.13 Parts by the mapping. A part added, the one its matching fields pick updated, or
   removed; a part on the way to a value created when the record lacks it. Acceptance: tests
-  against the fake; on the test wiki, a Person given an Identifier and a Birth.
+  against the fake; on the test wiki, a Person given an Identifier and a Birth. (Done 2026-12-03:
+  a part's row with `fields` and `match`; a new part is written with its record in one revision
+  (`PUT subject/{id}` with `dependentSubjects`, its ID from `POST subject-ids`, NeoWiki's dry run
+  for a new Subject first); a part is removed by dropping the link to it. On the test wiki
+  through a local instance: Joan Miró and Pablo Picasso each given an Identifier (their QID,
+  typed "Wikidata", an Identifier Types record added as test data) and a Birth on the way to
+  its place, Barcelona and Málaga created as Places, in 4.1 s; read back; a fresh import and a
+  second write-back wrote nothing.)
 
 ## 13. System prompt (outline for `agent/prompts/system.md`)
 

@@ -86,7 +86,13 @@ describe('the mapping', () => {
         within(field)
           .getAllByRole('option')
           .map((o) => o.textContent),
-      ).toEqual(['a field…', 'Name (text)', 'Equivalent (url)', 'Gender (link to Gender Types)']),
+      ).toEqual([
+        'a field…',
+        'Name (text)',
+        'Name (a whole part)',
+        'Equivalent (url)',
+        'Gender (link to Gender Types)',
+      ]),
     )
     fireEvent.change(field, { target: { value: 'Name' } })
     fireEvent.change(within(editor).getByLabelText('Row 2: value'), { target: { value: '{name}' } })
@@ -123,7 +129,7 @@ describe('the mapping', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     const editor = await screen.findByTestId('mapping-editor')
     const field = within(editor).getByLabelText('Row 1: field')
-    await waitFor(() => expect(within(field).getAllByRole('option')).toHaveLength(4))
+    await waitFor(() => expect(within(field).getAllByRole('option')).toHaveLength(5))
     fireEvent.change(field, { target: { value: 'Gender' } })
     fireEvent.change(within(editor).getByLabelText('Row 1: value'), {
       target: { value: 'http://www.wikidata.org/entity/{gender_qid}' },
@@ -148,6 +154,62 @@ describe('the mapping', () => {
           find_by: 'URL',
           if_none: 'create',
           create: { Label: '{gender}' },
+        },
+      ],
+    })
+  })
+
+  it('sets a whole part’s fields, and those that pick the part the record has', async () => {
+    const identifier = {
+      name: 'Identifier',
+      type: 'relation',
+      part_of_the_record: ['Identifier'],
+      fields: [
+        { name: 'Identifier', type: 'text' },
+        {
+          name: 'Identifier Type',
+          type: 'relation',
+          column: 'Identifier · Identifier Type',
+          links_to: ['Identifier Types'],
+        },
+      ],
+    }
+    const { calls } = mockApi([
+      {
+        path: '/api/neowiki/schemas/Person',
+        body: { ...shape, properties: [...shape.properties, identifier] },
+      },
+      { method: 'POST', path: BASE, status: 201, body: mapping(2, [equivalent]) },
+      { path: BASE, body: [mapping(1, [equivalent])] },
+    ])
+    renderWithProviders(<MappingView workspaceId="w1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const editor = await screen.findByTestId('mapping-editor')
+    const field = within(editor).getByLabelText('Row 1: field')
+    await waitFor(() =>
+      expect(within(field).getByRole('option', { name: 'Identifier (a whole part)' })).toBeTruthy(),
+    )
+    fireEvent.change(field, { target: { value: 'part:Identifier' } })
+    expect(within(editor).queryByLabelText('Row 1: value')).not.toBeInTheDocument()
+    fireEvent.change(within(editor).getByLabelText('Row 1: Identifier'), {
+      target: { value: '{viaf}' },
+    })
+    fireEvent.change(within(editor).getByLabelText('Row 1: Identifier Type'), {
+      target: { value: 'VIAF' },
+    })
+    fireEvent.click(within(editor).getByLabelText('Row 1: pick the part by Identifier Type'))
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save as new version' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
+      schema_name: 'Person',
+      rows: [
+        {
+          field: 'Identifier',
+          value: '',
+          if_set: 'keep',
+          if_empty: 'skip',
+          fields: { Identifier: '{viaf}', 'Identifier Type': 'VIAF' },
+          match: ['Identifier Type'],
         },
       ],
     })

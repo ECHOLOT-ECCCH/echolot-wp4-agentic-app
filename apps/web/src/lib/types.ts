@@ -368,6 +368,10 @@ export interface MappingRow {
   if_none?: 'skip' | 'create'
   /** A link that creates its record: the new record's values by field ("Label" its name). */
   create?: Record<string, string>
+  /** A part (M7.13): its fields' values; a field linking to a record names it by its name. */
+  fields?: Record<string, string>
+  /** A part: the fields that pick the part the record has; none matching, one is added. */
+  match?: string[]
 }
 
 /** A version of the workspace's mapping: where a write-back puts values in NeoWiki. */

@@ -7,6 +7,7 @@ import {
   linkedFields,
   linkText,
   mappableFields,
+  partText,
   pendingCount,
   violationText,
   writeQuestion,
@@ -58,11 +59,28 @@ describe('neowiki helpers', () => {
   it('offers the record’s own values and its parts’ fields to a mapping, by path', () => {
     expect(mappableFields(person).map((f) => [f.path, f.links ?? f.type])).toEqual([
       ['Name', 'text'],
+      ['Name', 'part'],
       ['Equivalent', 'url'],
       ['Birth · Date', 'date'],
       ['Birth · Location of Birth', ['Place']],
+      ['Birth', 'part'],
       ['Gender', ['Gender Types']],
     ])
+    // a whole part, with the fields a row can set: its values and its links
+    expect(mappableFields(person).find((f) => f.path === 'Birth' && f.part)?.part).toEqual([
+      { name: 'Date', type: 'date', links: undefined },
+      { name: 'Location of Birth', type: 'relation', links: ['Place'] },
+    ])
+    expect(
+      partText({
+        field: 'Identifier',
+        value: '',
+        if_set: 'replace',
+        if_empty: 'skip',
+        fields: { Identifier: '{viaf}', 'Identifier Type': 'VIAF' },
+        match: ['Identifier Type'],
+      }),
+    ).toBe('Identifier part: Identifier {viaf}; Identifier Type VIAF, picked by Identifier Type')
   })
 
   it('finds a linked record by its name or its own values, and says so', () => {

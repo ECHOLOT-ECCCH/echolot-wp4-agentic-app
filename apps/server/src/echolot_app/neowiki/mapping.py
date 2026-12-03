@@ -92,11 +92,23 @@ class MappingRow(BaseModel):
         'templates; "Label" is its name (the value itself when it is found by name).',
     )
 
+    # a part of the record (docs/PLAN.md M7.13)
+    fields: dict[str, str] = Field(
+        default_factory=dict,
+        description="For a part (an Identifier, a Name): its fields' values, as templates; a "
+        "field that links to another record names it by its name.",
+    )
+    match: list[str] = Field(
+        default_factory=list,
+        description='For a part: the fields that pick the part the record has ("Identifier '
+        'Type"); none matching, the part is added.',
+    )
+
     def stored(self) -> dict[str, Any]:
         """The row as kept and shown: the field, its value and what to do when it holds one or
-        comes out empty, and a link's options when it uses them."""
+        comes out empty, and a link's or a part's options when it uses them."""
         found = self.model_dump()
-        link = {"target", "find_by", "if_none", "create"}
+        link = {"target", "find_by", "if_none", "create", "fields", "match"}
         defaults = MappingRow(field=self.field).model_dump()
         return {k: v for k, v in found.items() if k not in link or v != defaults[k]}
 
@@ -129,10 +141,16 @@ class Target:
     property: str
     definition: PropertyDefinition
     linked: str | None = None
+    # a part's Schema and its fields the row sets (docs/PLAN.md M7.13)
+    part: str | None = None
+    part_fields: tuple[tuple[str, PropertyDefinition], ...] = ()
 
 
-def resolve(field: str, schema_name: str, schemas: dict[str, Schema]) -> Target:
-    """The field a row names, found in the Schema and the Schemas of its parts."""
+def resolve(
+    field: str, schema_name: str, schemas: dict[str, Schema], *, as_part: bool = False
+) -> Target:
+    """The field a row names, found in the Schema and the Schemas of its parts; with
+    ``as_part``, a part named like its one field is the part, not that field."""
     segments = [s for s in normal_path(field).split(PATH) if s]
     if not segments:
         raise MappingError("names no field")
@@ -163,10 +181,10 @@ def resolve(field: str, schema_name: str, schemas: dict[str, Schema]) -> Target:
         inner = schemas[parts[0]].property_definitions.get(segment)
         if last:
             # a part named like its one field is that field: a Person's "Name" is its Name's name
-            if inner is not None and inner.type != "relation":
+            if not as_part and inner is not None and inner.type != "relation":
                 step = Step(segment, parts[0])
                 return Target(field, "value", (*steps, step), parts[0], segment, inner)
-            return Target(field, "part", tuple(steps), current, segment, definition)
+            return Target(field, "part", tuple(steps), current, segment, definition, part=parts[0])
         steps.append(Step(segment, parts[0]))
         current = parts[0]
     raise MappingError("names no field")  # pragma: no cover - the loop returns
@@ -181,7 +199,7 @@ def check_rows(
     seen: dict[tuple[tuple[Step, ...], str], int] = {}
     for i, row in enumerate(rows, start=1):
         try:
-            target = resolve(row.field, schema_name, schemas)
+            target = resolve(row.field, schema_name, schemas, as_part=bool(row.fields))
         except MappingError as exc:
             problems.append(f"row {i} ({row.field}): {exc}")
             continue
@@ -192,9 +210,15 @@ def check_rows(
             else:
                 target = found
         elif target.kind == "part":
-            problems.append(f"row {i} ({row.field}): writing parts comes with M7.13")
+            found = _check_part(row, target, schemas)
+            if isinstance(found, str):
+                problems.append(f"row {i} ({row.field}): {found}")
+            else:
+                target = found
         elif row.create or row.if_none == "create" or row.find_by != LABEL or row.target:
             problems.append(f"row {i} ({row.field}): only a link finds or creates records")
+        if target.kind != "part" and (row.fields or row.match):
+            problems.append(f"row {i} ({row.field}): only a part has fields to set")
         if target.kind != "part" and not row.value.strip() and row.if_empty != "remove":
             problems.append(f"row {i} ({row.field}): no value, and nothing to remove")
         key = (target.steps, target.property)
@@ -205,6 +229,32 @@ def check_rows(
     if problems:
         raise MappingError("; ".join(problems))
     return targets
+
+
+def _check_part(row: MappingRow, target: Target, schemas: dict[str, Schema]) -> Target | str:
+    """The part's fields the row sets: its values, and its links (found by name)."""
+    assert target.part is not None
+    if not row.fields:
+        return f"{target.property} holds parts: give the part's fields"
+    if row.value.strip() or row.create or row.if_none == "create" or row.find_by != LABEL:
+        return "a part's values go in fields"
+    schema = schemas[target.part]
+    found: list[tuple[str, PropertyDefinition]] = []
+    for name in row.fields:
+        definition = schema.property_definitions.get(name)
+        if definition is None:
+            return f"{target.part} has no field {name!r}"
+        if definition.type == "relation":
+            parts = [t for t in definition.target_schemas if _dependent(schemas.get(t))]
+            if parts:
+                return f"{name} holds parts of its own: map them in rows of their own"
+            if len(definition.target_schemas) != 1:
+                return f"{name} links to records of several Schemas"
+        found.append((name, definition))
+    unknown = [m for m in row.match if m not in row.fields]
+    if unknown:
+        return f"match names fields the row does not set: {', '.join(unknown)}"
+    return replace(target, part_fields=tuple(found))
 
 
 def _check_link(row: MappingRow, target: Target, schemas: dict[str, Schema]) -> Target | str:
@@ -236,7 +286,7 @@ def check_names(rows: list[MappingRow], columns: list[str], paths: list[str]) ->
     """Every name in the templates is one of the run's output columns or a field of its
     records."""
     known = set(columns) | set(paths)
-    templates = [t for row in rows for t in (row.value, *row.create.values())]
+    templates = [t for row in rows for t in (row.value, *row.create.values(), *row.fields.values())]
     names = {n for template in templates for n in names_in(template)}
     unknown = sorted(n for n in names if n not in known and normal_path(n) not in known)
     if unknown:

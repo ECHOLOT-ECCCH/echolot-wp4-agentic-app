@@ -1357,3 +1357,27 @@ three questions, the owner answered:
 - **The import keeps the linked Schemas** (29 for a Person on the test wiki) with the file, for
   the mapping's rows to be checked without asking NeoWiki.
 
+## 2026-12-03 Parts by the mapping, as built (M7.13)
+
+- **NeoWiki's rules for parts** (0.1.1): exactly one relation points at a part, from its host on
+  the same page; a part is written together with its host; a part nothing points to is removed.
+  So a new part is written with its record in one revision (`PUT subject/{id}` with the
+  record's label and every Statement as NeoWiki has it right before, the new relation, and
+  `dependentSubjects`, its ID from `POST subject-ids`), after NeoWiki's dry run for a new Subject
+  (`POST subject/validate`). A part is removed by dropping the relation to it. A changed part is
+  written one Statement at a time, as any Subject.
+- **A part's row** gives the part's fields (`fields`: values, and links named by the linked
+  record's name) and the fields that pick the part the record has (`match`). Picked, the part is
+  updated (keep, replace); none picked, a part is added; several picked, the change is refused;
+  values empty but the match, the picked part is removed (`if_empty: remove`). `add` with no
+  match adds a part unless one with the same values is there.
+- **A part on the way.** A value or a link for a part the record lacks (a Birth's place) adds
+  the part with it; values for one missing part in one record go into one new part. Only the
+  last part on the way is added: a record without a Birth gets one for its place, not a Birth
+  and a Timespan.
+- **A second write-back from the same import** finds the parts the first added: before calling
+  a change a conflict, the write looks at what NeoWiki has now (the parts, the links, the
+  values) and calls it already so when it is.
+- **A part named like its one field** (a Person's Name, an Identifier) is that field in a value
+  row, and the whole part in a row with `fields`; the mapping's editor lists both.
+

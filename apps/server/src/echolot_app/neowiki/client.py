@@ -264,6 +264,46 @@ class NeoWikiClient:
         )
         return _parse(CreatedSubject, data, "the answer to creating a record")
 
+    async def mint_ids(self, count: int) -> list[str]:
+        """New Subject IDs, for parts written together with their record."""
+        data = await self._rest("POST", "/subject-ids", json={"count": count})
+        found = data.get("subjectIds") if isinstance(data, dict) else None
+        if not isinstance(found, list) or len(found) != count:
+            raise NeoWikiError("NeoWiki did not mint the Subject IDs asked for")
+        return [str(i) for i in found]
+
+    async def validate_new(self, schema: str, statements: dict[str, Statement]) -> list[Violation]:
+        """NeoWiki's dry run for a Subject not made yet, such as a new part."""
+        body = {"schema": schema, "statements": {k: v.wire() for k, v in statements.items()}}
+        data = await self._rest("POST", "/subject/validate", json=body)
+        raw = data.get("violations") if isinstance(data, dict) else None
+        if not isinstance(raw, list):
+            raise NeoWikiError("NeoWiki's dry run did not answer with a list of violations")
+        return [_parse(Violation, v, "a violation") for v in raw]
+
+    async def replace_subject(
+        self,
+        subject_id: str,
+        label: str | None,
+        statements: dict[str, Statement],
+        dependents: list[dict[str, Any]],
+        *,
+        comment: str,
+    ) -> WriteResult:
+        """The Subject's label and all its Statements, with new parts (``dependents``: ``id``,
+        ``schema``, ``statements``) in the same revision. A Statement left out is deleted."""
+        if self._csrf is None:
+            raise NeoWikiAuthError("Sign in to NeoWiki before writing to it")
+        body: dict[str, Any] = {
+            "statements": {k: v.wire() for k, v in statements.items()},
+            "dependentSubjects": dependents,
+            "comment": comment,
+        }
+        if label:
+            body["label"] = label
+        data = await self._rest("PUT", f"/subject/{_seg(subject_id)}", json=body)
+        return _parse(WriteResult, data, "the answer to writing a record with its parts")
+
     async def remove_statement(
         self, subject_id: str, property_name: str, *, comment: str
     ) -> WriteResult:

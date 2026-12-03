@@ -12,6 +12,7 @@ import {
   linkedFields,
   linkText,
   mappableFields,
+  partText,
   type MappableField,
 } from '@/lib/neowiki'
 import { useFiles, useMappings, useNeoWikiSchema, useSaveMapping } from '@/lib/queries'
@@ -115,7 +116,11 @@ function MappingTable({ rows }: { rows: MappingRow[] }) {
           <tr key={i}>
             <td className={`${cell} font-medium`}>{row.field}</td>
             <td className={`${cell} break-all`}>
-              <span className="font-mono">{row.value || '—'}</span>
+              {row.fields ? (
+                <span>{partText(row)}</span>
+              ) : (
+                <span className="font-mono">{row.value || '—'}</span>
+              )}
               {(row.find_by || row.if_none || row.target) && (
                 <span className="text-muted-foreground block">{linkText(row)}</span>
               )}
@@ -294,8 +299,22 @@ function RowEditor({
   onRemove: () => void
 }) {
   const label = `Row ${index + 1}`
-  const known = (fields ?? []).some((f) => f.path === row.field)
-  const link = (fields ?? []).find((f) => f.path === row.field)?.links
+  const isPart = row.fields !== undefined
+  // the field chosen: a whole part keeps "part:" in the list, as a part may share its name with
+  // its one field (a Person's "Name")
+  const chosen = isPart ? `part:${row.field}` : row.field
+  const keyOf = (f: MappableField) => (f.type === 'part' ? `part:${f.path}` : f.path)
+  const current = (fields ?? []).find((f) => keyOf(f) === chosen)
+  const known = Boolean(current)
+  const link = current?.links
+  function choose(key: string) {
+    const picked = (fields ?? []).find((f) => keyOf(f) === key)
+    if (picked?.type === 'part') {
+      onChange({ field: picked.path, value: '', fields: {}, match: [] })
+    } else {
+      onChange({ field: picked?.path ?? key, fields: undefined, match: undefined })
+    }
+  }
   return (
     <fieldset
       aria-label={label}
@@ -309,16 +328,17 @@ function RowEditor({
         <select
           aria-label={`${label}: field`}
           className={field}
-          value={row.field}
-          onChange={(e) => onChange({ field: e.target.value })}
+          value={row.field ? chosen : ''}
+          onChange={(e) => choose(e.target.value)}
         >
           <option value="" disabled>
             a field…
           </option>
-          {!known && row.field && <option value={row.field}>{row.field}</option>}
+          {!known && row.field && <option value={chosen}>{row.field}</option>}
           {fields.map((f) => (
-            <option key={f.path} value={f.path}>
-              {f.path} ({f.links ? `link to ${f.links.join(', ')}` : f.type})
+            <option key={keyOf(f)} value={keyOf(f)}>
+              {f.path} (
+              {f.part ? 'a whole part' : f.links ? `link to ${f.links.join(', ')}` : f.type})
             </option>
           ))}
         </select>
@@ -331,13 +351,20 @@ function RowEditor({
           onChange={(e) => onChange({ field: e.target.value })}
         />
       )}
-      <input
-        aria-label={`${label}: value`}
-        placeholder={ENTITY_TEMPLATE}
-        className={`${field} font-mono`}
-        value={row.value}
-        onChange={(e) => onChange({ value: e.target.value })}
-      />
+      {isPart ? (
+        <span className="text-muted-foreground self-center">the part's fields:</span>
+      ) : (
+        <input
+          aria-label={`${label}: value`}
+          placeholder={ENTITY_TEMPLATE}
+          className={`${field} font-mono`}
+          value={row.value}
+          onChange={(e) => onChange({ value: e.target.value })}
+        />
+      )}
+      {isPart && current?.part && (
+        <PartOptions label={label} row={row} part={current.part} onChange={onChange} />
+      )}
       <div className="col-span-2 flex flex-wrap items-center gap-2">
         <label className="text-muted-foreground flex items-center gap-1">
           if it holds a value:
@@ -383,6 +410,59 @@ function RowEditor({
         <LinkOptions label={label} row={row} links={link} linked={linked} onChange={onChange} />
       )}
     </fieldset>
+  )
+}
+
+/** A part's row: the part's fields, and those that pick the part the record has. */
+function PartOptions({
+  label,
+  row,
+  part,
+  onChange,
+}: {
+  label: string
+  row: MappingRow
+  part: { name: string; type: string; links?: string[] }[]
+  onChange: (next: Partial<MappingRow>) => void
+}) {
+  const values = row.fields ?? {}
+  const match = row.match ?? []
+  return (
+    <div
+      className="col-span-2 grid grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-x-2 gap-y-1"
+      data-testid="part-options"
+    >
+      {part.map((f) => (
+        <label key={f.name} className="contents">
+          <span className="text-muted-foreground">{f.name}</span>
+          <input
+            aria-label={`${label}: ${f.name}`}
+            className={`${field} font-mono`}
+            placeholder={f.links ? `the name of a ${f.links.join(' or ')} record` : '{column}'}
+            value={values[f.name] ?? ''}
+            onChange={(e) => {
+              const next = { ...values, [f.name]: e.target.value }
+              if (!e.target.value) delete next[f.name]
+              onChange({ fields: next, match: match.filter((m) => m in next) })
+            }}
+          />
+          <span className="text-muted-foreground flex items-center gap-1">
+            <input
+              type="checkbox"
+              aria-label={`${label}: pick the part by ${f.name}`}
+              disabled={!values[f.name]}
+              checked={match.includes(f.name)}
+              onChange={(e) =>
+                onChange({
+                  match: e.target.checked ? [...match, f.name] : match.filter((m) => m !== f.name),
+                })
+              }
+            />
+            picks the part
+          </span>
+        </label>
+      ))}
+    </div>
   )
 }
 

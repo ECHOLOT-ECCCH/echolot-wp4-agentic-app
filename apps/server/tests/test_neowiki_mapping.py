@@ -123,3 +123,51 @@ def test_values_take_the_property_s_type() -> None:
     with pytest.raises(MappingError, match="writing a relation value is not supported"):
         statement_for(kind("relation"), ["x"])
     assert texts_of(1872.0, "number") == ["1872"] and texts_of(None, "url") == []
+
+
+def test_a_part_row_sets_the_part_s_fields_and_picks_it_by_some() -> None:
+    # a copy: the module's Schemas stay as the other tests know them
+    schemas = {
+        **{name: schema.model_copy(deep=True) for name, schema in SCHEMAS.items()},
+        "Identifier": Schema.model_validate(
+            {
+                "subjectsAreDependent": True,
+                "propertyDefinitions": {
+                    "Identifier": {"type": "text"},
+                    "Identifier Type": {"type": "relation", "targetSchemas": ["Identifier Types"]},
+                },
+            }
+        ),
+        "Identifier Types": Schema.model_validate({"propertyDefinitions": {}}),
+    }
+    schemas["Person"].property_definitions["Identifier"] = PropertyDefinition.model_validate(
+        {"type": "relation", "targetSchemas": ["Identifier"]}
+    )
+    part = MappingRow(
+        field="Identifier",
+        fields={"Identifier": "{viaf}", "Identifier Type": "VIAF"},
+        match=["Identifier Type"],
+    )
+    [target] = check_rows([part], "Person", schemas)
+    assert (target.kind, target.part) == ("part", "Identifier")
+    assert [name for name, _ in target.part_fields] == ["Identifier", "Identifier Type"]
+    # without fields, a part named like its field is that field
+    assert resolve("Identifier", "Person", schemas).kind == "value"
+
+    def problem(row: MappingRow) -> str:
+        with pytest.raises(MappingError) as found:
+            check_rows([row], "Person", schemas)
+        return str(found.value)
+
+    assert problem(MappingRow(field="Birth", value="x")).endswith("give the part's fields")
+    assert problem(MappingRow(field="Identifier", fields={"Number": "1"})).endswith(
+        "Identifier has no field 'Number'"
+    )
+    assert problem(part.model_copy(update={"match": ["Source"]})).endswith(
+        "match names fields the row does not set: Source"
+    )
+    assert problem(MappingRow(field="Equivalent", value="x", match=["a"])).endswith(
+        "only a part has fields to set"
+    )
+    assert part.stored()["fields"] == {"Identifier": "{viaf}", "Identifier Type": "VIAF"}
+    assert "fields" not in MappingRow(field="Equivalent", value="x").stored()

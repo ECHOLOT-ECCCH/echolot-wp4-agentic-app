@@ -49,7 +49,7 @@ from echolot_app.neowiki.mapping import (
     statement_for,
     texts_of,
 )
-from echolot_app.neowiki.models import Schema, Statement
+from echolot_app.neowiki.models import PropertyDefinition, Schema, Statement
 from echolot_app.neowiki.records import HIDDEN, LABEL, RECORD, normal_path, raw
 from echolot_app.neowiki.service import (
     NeoWikiOff,
@@ -127,6 +127,10 @@ class Change:
     imported: Any = None
     statement: dict[str, Any] | None = None
     creates: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    # a part added, changed or removed (docs/PLAN.md M7.13), and the part's field this change
+    # sets when it adds the part on the way to a value
+    part: dict[str, Any] | None = None
+    part_field: str | None = None
 
     def pending(self) -> bool:
         """Whether it would write (``property`` is a field here, so this is no property)."""
@@ -135,7 +139,7 @@ class Change:
     def shown(self) -> dict[str, Any]:
         """The change for the preview, the agent and the browser."""
         found = asdict(self)
-        for internal in ("imported", "statement", "creates"):
+        for internal in ("imported", "statement", "creates", "part", "part_field"):
             found.pop(internal)
         return found
 
@@ -203,10 +207,13 @@ class Planner:
                 change.reason = "the record has no NeoWiki Subject"
             elif result.get("status") == "error":
                 change.outcome, change.reason = "no_value", "the script failed on this record"
+            elif target.kind == "part":
+                await self._plan_part(change, record, row, target, lookup)
             elif target.kind == "link":
                 await self._plan_link(change, record, row, target, lookup)
             else:
                 self._plan(change, record, row, target, lookup)
+        _merge_new_parts(changes)
         return changes
 
     def _plan(
@@ -219,8 +226,9 @@ class Planner:
     ) -> None:
         node, why = holder(record, target)
         if node is None:
-            change.reason = why
-            return
+            node = _new_part(change, record, target, why)
+            if node is None:
+                return
         origin = node.get(HIDDEN) or {}
         change.subject, change.schema_name, change.property = (
             origin.get("subject"),
@@ -268,6 +276,7 @@ class Planner:
             change.outcome, change.reason = "different", f"NeoWiki has {', '.join(before)}"
         change.after = after
         self._check(change, target, statement)
+        _on_the_way(change, record, target)
 
     async def _plan_link(
         self,
@@ -281,8 +290,9 @@ class Planner:
         those the field links to."""
         node, why = holder(record, target)
         if node is None:
-            change.reason = why
-            return
+            node = _new_part(change, record, target, why)
+            if node is None:
+                return
         origin = node.get(HIDDEN) or {}
         change.subject, change.schema_name, change.property = (
             origin.get("subject"),
@@ -352,6 +362,166 @@ class Planner:
                 f"{target.linked} '{c['label']}'" for c in change.creates
             )
         self._check(change, target, statement)
+        _on_the_way(change, record, target)
+
+    async def _plan_part(
+        self,
+        change: Change,
+        record: dict[str, Any],
+        row: MappingRow,
+        target: Target,
+        lookup: Any,
+    ) -> None:
+        """A part (an Identifier, a Name): the one the match fields pick, updated; none, a new
+        one added; an empty value, the picked one removed."""
+        node, why = holder(record, target)
+        if node is None:
+            change.reason = why
+            return
+        host = node.get(HIDDEN) or {}
+        change.subject, change.schema_name, change.property = (
+            host.get("subject"),
+            target.schema,
+            target.property,
+        )
+        change.imported = (host.get("statements") or {}).get(target.property)
+        fields = dict(target.part_fields)
+        try:
+            values = {k: v for k, v in ((k, fill(t, lookup)) for k, t in row.fields.items()) if v}
+        except MappingError as exc:
+            change.outcome, change.reason = "refused", str(exc)
+            return
+        parts = [
+            n
+            for n in node.get(target.property) or []
+            if isinstance(n, dict) and not (n.get(HIDDEN) or {}).get("link")
+        ]
+        matched = [
+            p
+            for p in parts
+            if all(_part_texts(p, m, fields[m]) == values.get(m, []) for m in row.match)
+        ]
+        others = [k for k in row.fields if k not in row.match]
+        change.after = [f"{k}: {tree.SEPARATOR.join(v)}" for k, v in values.items()]
+        if not any(values.get(k) for k in others or row.fields):
+            if row.if_empty == "skip":
+                change.outcome, change.reason = "no_value", "no value for the part"
+            elif not matched:
+                change.outcome, change.reason = "same", f"the record has no such {target.property}"
+            elif len(matched) > 1:
+                change.outcome = "refused"
+                change.reason = f"{len(matched)} {target.property} parts match"
+            else:
+                change.before = _part_summary(matched[0], fields)
+                change.after = []
+                change.outcome = "remove"
+                change.part = {
+                    "action": "remove",
+                    "host": change.subject,
+                    "relation": target.property,
+                    "subject": (matched[0].get(HIDDEN) or {}).get("subject"),
+                }
+            return
+        if row.if_set == "add" and not row.match:
+            matched = [
+                p
+                for p in parts
+                if all(_part_texts(p, k, fields[k]) == v for k, v in values.items())
+            ]
+            if matched:
+                change.outcome, change.reason = "same", AT_IMPORT
+                return
+        if len(matched) > 1:
+            change.outcome = "refused"
+            change.reason = f"{len(matched)} {target.property} parts match: say which in match"
+            return
+        statements = await self._part_statements(change, values, fields)
+        if statements is None:
+            return
+        assert target.part is not None
+        if not matched or (row.if_set == "add" and not row.match):
+            change.outcome = "add"
+            change.part = {
+                "action": "add",
+                "host": change.subject,
+                "relation": target.property,
+                "schema": target.part,
+                "statements": {k: s.wire() for k, s in statements.items()},
+            }
+            self._check_part(change, target.part, statements, new=True)
+            return
+        part = matched[0]
+        origin = part.get(HIDDEN) or {}
+        change.before = _part_summary(part, fields)
+        changed = {
+            k: s for k, s in statements.items() if _part_texts(part, k, fields[k]) != values[k]
+        }
+        if not changed:
+            change.outcome, change.reason = "same", AT_IMPORT
+            return
+        if row.if_set == "keep":
+            change.outcome = "different"
+            change.reason = f"the {target.property} has {'; '.join(change.before)}"
+            return
+        change.outcome = "replace"
+        change.part = {
+            "action": "update",
+            "subject": origin.get("subject"),
+            "schema": target.part,
+            "statements": {k: s.wire() for k, s in changed.items()},
+            "imported": {k: (origin.get("statements") or {}).get(k) for k in changed},
+        }
+        self._check_part(change, target.part, changed, new=False)
+
+    async def _part_statements(
+        self, change: Change, values: dict[str, list[str]], fields: dict[str, PropertyDefinition]
+    ) -> dict[str, Statement] | None:
+        """A part's Statements: its values, and its links to the records their names name."""
+        statements: dict[str, Statement] = {}
+        for name, texts in values.items():
+            definition = fields[name]
+            if definition.type != "relation":
+                try:
+                    statements[name] = statement_for(definition, texts)
+                except MappingError as exc:
+                    change.outcome, change.reason = "refused", f"{name}: {exc}"
+                    return None
+                continue
+            assert self.finder is not None
+            linked = definition.target_schemas[0]
+            targets = []
+            for text in texts:
+                found = await self.finder.find(linked, LABEL, text)
+                if len(found) != 1:
+                    change.outcome = "not_found" if not found else "refused"
+                    change.reason = (
+                        f"no {linked} record named {text}"
+                        if not found
+                        else f"{len(found)} {linked} records named {text}"
+                    )
+                    return None
+                targets.append({"target": found[0]})
+            statements[name] = Statement.of("relation", targets)
+        return statements
+
+    def _check_part(
+        self, change: Change, schema_name: str, statements: dict[str, Statement], *, new: bool
+    ) -> None:
+        """The part Schema's rules: a new part answers for all its fields, a changed one for the
+        fields it changes."""
+        schema = self.schemas.get(schema_name)
+        if schema is None:
+            return
+        check = self._checks.get(schema_name) or RecordCheck(schema)
+        self._checks[schema_name] = check
+        found = [v for v in check(statements) if new or v.property_name in statements]
+        if found:
+            change.outcome = "refused"
+            change.violations = sorted({v.code for v in found})
+            change.reason = "the Schema's rules: " + ", ".join(
+                f"{v.property_name} {v.code}" for v in found
+            )
+            change.part = None
 
     async def _targets(
         self, change: Change, row: MappingRow, linked: str, wanted: list[str], lookup: Any
@@ -456,6 +626,89 @@ def holder(record: dict[str, Any], target: Target) -> tuple[dict[str, Any] | Non
     return node, ""
 
 
+def _new_part(
+    change: Change, record: dict[str, Any], target: Target, why: str
+) -> dict[str, Any] | None:
+    """For a value whose part the record lacks, the part as it would be added: empty, on the
+    record (or the part above it) that would hold it. Only the last part on the way is added."""
+    if not target.steps:
+        change.reason = why
+        return None
+    above = dataclasses.replace(target, steps=target.steps[:-1])
+    host, _ = holder(record, above)
+    step = target.steps[-1]
+    if host is None or any(
+        isinstance(n, dict) and not (n.get(HIDDEN) or {}).get("link")
+        for n in host.get(step.property) or []
+    ):
+        change.reason = why
+        return None
+    change.part_field = target.property
+    change.part = {
+        "action": "add",
+        "host": (host.get(HIDDEN) or {}).get("subject"),
+        "relation": step.property,
+        "schema": step.schema,
+        "imported": ((host.get(HIDDEN) or {}).get("statements") or {}).get(step.property),
+        "members": [change.rule],
+    }
+    return {HIDDEN: {"subject": None, "statements": {}}}
+
+
+def _on_the_way(change: Change, record: dict[str, Any], target: Target) -> None:
+    """A value written into a part the record lacks adds that part: the change is about the part
+    then, marked on the field that holds it."""
+    if change.part is None or change.part.get("action") != "add" or not change.part_field:
+        return
+    if not change.pending():
+        change.part = None
+        change.part_field = None
+        return
+    step = target.steps[-1]
+    change.outcome = "add"
+    change.reason = f"adds a {step.property} to the record" + (
+        f"; {change.reason}" if change.reason else ""
+    )
+    change.subject = change.part["host"]
+    change.property = step.property
+    change.imported = change.part.pop("imported")
+
+
+def _merge_new_parts(changes: list[Change]) -> None:
+    """Values for one part the record lacks go into one new part: the first of them adds it,
+    with the others' values."""
+    leaders: dict[tuple[Any, Any], Change] = {}
+    for change in changes:
+        part = change.part
+        if part is None or part.get("action") != "add" or not change.part_field:
+            continue
+        key = (part["host"], part["relation"])
+        leader = leaders.setdefault(key, change)
+        if leader is not change:
+            leader.part["members"].append(change.rule)  # type: ignore[index]
+            change.part = {"merged_into": leader.rule}
+
+
+def _part_texts(part: dict[str, Any], name: str, definition: PropertyDefinition) -> list[str]:
+    """A part's field as text: its values, or the names of the records it links to."""
+    if definition.type == "relation":
+        return [
+            str(n.get(LABEL))
+            for n in part.get(name) or []
+            if isinstance(n, dict) and n.get(LABEL) is not None
+        ]
+    raw_value = ((part.get(HIDDEN) or {}).get("statements") or {}).get(name)
+    return texts_of(raw_value, definition.type)
+
+
+def _part_summary(part: dict[str, Any], fields: dict[str, PropertyDefinition]) -> list[str]:
+    return [
+        f"{name}: {tree.SEPARATOR.join(texts)}"
+        for name, definition in fields.items()
+        if (texts := _part_texts(part, name, definition))
+    ]
+
+
 # -- preview and write ----------------------------------------------------------------------------
 
 
@@ -483,7 +736,7 @@ async def preview(
     origin = plan.input_file.meta["neowiki"]
     schemas = _imported_schemas(origin)
     targets = _targets(plan, schemas)
-    if any(t.kind == "link" for t in targets):
+    if any(_asks_neowiki(t) for t in targets):
         async with signed_in(state, db, user_id) as client:
             planner = Planner(plan.rows, targets, schemas, LinkFinder(client), preview=True)
             by_record = [await planner.plan(r) for r in plan.results]
@@ -643,7 +896,7 @@ async def _write_record(
     time."""
     by_subject: dict[str, list[Change]] = {}
     for change in changes:
-        if change.pending() and change.subject:
+        if change.pending() and change.subject and change.part is None:
             by_subject.setdefault(change.subject, []).append(change)
     for subject_id, pending in by_subject.items():
         try:
@@ -690,6 +943,175 @@ async def _write_record(
         for change in ready:
             await _write_change(client, change, violations, comment)
             await asyncio.sleep(pace_s)
+    # parts last: adding one writes its record whole, as NeoWiki has it after the values above
+    for change in changes:
+        if change.pending() and change.part and "action" in change.part:
+            try:
+                await _write_part(client, finder, change, changes, comment)
+            except NeoWikiError as exc:
+                for member in _members(change, changes):
+                    member.outcome, member.reason = "failed", str(exc)
+            await asyncio.sleep(pace_s)
+
+
+def _members(change: Change, changes: list[Change]) -> list[Change]:
+    """The changes a part's addition writes: its own, and those merged into it."""
+    rules = (change.part or {}).get("members") or [change.rule]
+    return [c for c in changes if c.rule in rules]
+
+
+async def _write_part(
+    client: NeoWikiClient,
+    finder: LinkFinder,
+    change: Change,
+    changes: list[Change],
+    comment: str,
+) -> None:
+    """A part added (written with its record in one revision, as NeoWiki wants a part written),
+    changed, or removed (NeoWiki removes a part nothing links to)."""
+    op = change.part
+    assert op is not None
+    members = _members(change, changes)
+
+    def done(outcome: str, reason: str | None = None, violations: list[str] | None = None) -> None:
+        """Every member's outcome; written, the reason it gave stays ("adds a Birth")."""
+        for member in members:
+            member.outcome = outcome
+            if reason is not None:
+                member.reason = reason
+            member.violations = violations or []
+
+    if op["action"] == "update":
+        current = await client.subject(op["subject"])
+        new = {k: Statement.model_validate(v) for k, v in op["statements"].items()}
+        if any(raw(current.statements.get(k)) != v for k, v in op["imported"].items()):
+            if all(_same(current.statements.get(k), s) for k, s in new.items()):
+                done("same", "NeoWiki has this value")
+            else:
+                done("conflict", "changed in NeoWiki since the import")
+            return
+        found = [
+            v
+            for v in await client.validate(op["subject"], {**current.statements, **new})
+            if v.property_name in new
+        ]
+        if found:
+            codes = sorted({v.code for v in found})
+            done("refused", "NeoWiki's dry run: " + ", ".join(codes), codes)
+            return
+        for name, statement in new.items():
+            await client.set_statement(op["subject"], name, statement, comment=comment)
+        done("replaced")
+        await _diff(client, members)
+        return
+    host = await client.subject(op["host"])
+    live = raw(host.statements.get(op["relation"]))
+    if live != change.imported:
+        # a write-back from the same import may have done it already
+        if op["action"] == "remove" and not any(
+            r.get("target") == op["subject"] for r in live or []
+        ):
+            done("same", "NeoWiki no longer has this part")
+        elif op["action"] == "add" and await _has_part(client, op, _wanted_part(op, members)):
+            done("same", "NeoWiki has this part")
+        else:
+            done("conflict", "changed in NeoWiki since the import")
+        return
+    if op["action"] == "remove":
+        remaining = [r for r in live or [] if r.get("target") != op["subject"]]
+        statements = dict(host.statements)
+        statements.pop(op["relation"], None)
+        if remaining:
+            statements[op["relation"]] = Statement.of("relation", remaining)
+        found = [
+            v
+            for v in await client.validate(op["host"], statements)
+            if v.property_name == op["relation"]
+        ]
+        if found:
+            codes = sorted({v.code for v in found})
+            done("refused", "NeoWiki's dry run: " + ", ".join(codes), codes)
+            return
+        if remaining:
+            relation = Statement.of("relation", remaining)
+            await client.set_statement(op["host"], op["relation"], relation, comment=comment)
+        else:
+            await client.remove_statement(op["host"], op["relation"], comment=comment)
+        done("removed")
+        await _diff(client, members)
+        return
+    # a new part: its values, and those of the values that wait for it
+    part = {k: Statement.model_validate(v) for k, v in (op.get("statements") or {}).items()}
+    for member in members:
+        if member.part_field:
+            await _create_records(finder, member, comment)
+            if member.statement is not None:
+                part[member.part_field] = Statement.model_validate(member.statement)
+    found = await client.validate_new(op["schema"], part)
+    if found:
+        codes = sorted({v.code for v in found})
+        reason = ", ".join(f"{v.property_name} {v.code}" for v in found)
+        done("refused", f"NeoWiki's dry run: {reason}", codes)
+        return
+    [new_id] = await client.mint_ids(1)
+    statements = dict(host.statements)
+    statements[op["relation"]] = Statement.of("relation", [*(live or []), {"target": new_id}])
+    dependent = {
+        "id": new_id,
+        "schema": op["schema"],
+        "statements": {k: s.wire() for k, s in part.items()},
+    }
+    await client.replace_subject(op["host"], host.label, statements, [dependent], comment=comment)
+    done("added")
+    await _diff(client, members)
+
+
+def _wanted_part(op: dict[str, Any], members: list[Change]) -> dict[str, Statement] | None:
+    """The new part's Statements as planned; none when it links to a record still to create."""
+    part = {k: Statement.model_validate(v) for k, v in (op.get("statements") or {}).items()}
+    for member in members:
+        if member.part_field and member.statement is not None:
+            if member.creates:
+                return None
+            part[member.part_field] = Statement.model_validate(member.statement)
+    return part
+
+
+async def _has_part(
+    client: NeoWikiClient, op: dict[str, Any], part: dict[str, Statement] | None
+) -> bool:
+    """Whether the record has, now, a part of the Schema with these values."""
+    if part is None:
+        return False
+    found = await client.subject_with_relations(op["host"])
+    host = found.get(op["host"])
+    statement = host.statements.get(op["relation"]) if host else None
+    parts = [found.get(r.target) for r in (statement.relations() if statement else [])]
+    return any(
+        existing is not None
+        and existing.schema_name == op["schema"]
+        and all(_same(existing.statements.get(k), s) for k, s in part.items())
+        for existing in parts
+    )
+
+
+def _same(live: Statement | None, wanted: Statement) -> bool:
+    """Whether a Statement holds what another would: the same values, or links to the same
+    records."""
+    if live is None:
+        return not wanted.wire()["value"]
+    if wanted.property_type == "relation":
+        return {r.target for r in live.relations()} == {r.target for r in wanted.relations()}
+    kind = wanted.property_type
+    return set(texts_of(live.wire()["value"], kind)) == set(texts_of(wanted.wire()["value"], kind))
+
+
+async def _diff(client: NeoWikiClient, changes: list[Change]) -> None:
+    page_id = next((c.page_id for c in changes if c.page_id is not None), None)
+    if page_id is not None:
+        url = f"{client.url}/index.php?diff={await client.page_revision(page_id)}"
+        for change in changes:
+            change.diff_url = url
 
 
 def _now_so(change: Change, live: Any, kind: str) -> bool:
@@ -807,6 +1229,11 @@ def _targets(plan: Plan, schemas: dict[str, Schema]) -> list[Target]:
         return check_rows(plan.rows, plan.mapping.schema_name, schemas)
     except MappingError as exc:
         raise WriteBackError(f"Mapping version {plan.mapping.version}: {exc}") from exc
+
+
+def _asks_neowiki(target: Target) -> bool:
+    """Whether a row looks records up: a link, or a part with a field that links to one."""
+    return target.kind == "link" or any(d.type == "relation" for _, d in target.part_fields)
 
 
 def counted(changes: list[Change]) -> dict[str, int]:

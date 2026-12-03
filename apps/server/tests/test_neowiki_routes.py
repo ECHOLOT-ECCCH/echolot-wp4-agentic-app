@@ -583,7 +583,7 @@ async def test_a_mapping_is_kept_in_versions_and_checked_against_the_schema(
     assert "row 1 (Born): Person has no field 'Born'" in detail
     assert "row 2 (Gender)" not in detail  # a link, found by its name
     assert "row 3 (Gender · URL): Gender links to records on other pages" in detail
-    assert "row 4 (Birth): writing parts comes with M7.13" in detail
+    assert "row 4 (Birth): Birth holds parts: give the part's fields" in detail
     assert "row 5 (Equivalent): no value, and nothing to remove" in detail
     assert "row 7 (Equivalent): the same field as row 5" in detail
     assert [m["version"] for m in (await client.get(base)).json()] == [2, 1]
@@ -674,10 +674,10 @@ async def test_a_parts_value_is_written_to_the_part_and_an_empty_value_can_remov
     )
     preview = (await preview_of(client, workspace.id, run_id, version)).json()
     assert preview["rules"] == [
-        # Unamuno has no Name and no Statement: his record has nowhere to write them
-        {"field": "Name", "counts": {"replace": 1, "missing": 1}},
-        # the Statement's text is required: removing it is refused
-        {"field": "Statement", "counts": {"missing": 1, "refused": 1}},
+        # Unamuno has no Name: his record gets one, with his name in it
+        {"field": "Name", "counts": {"replace": 1, "add": 1}},
+        # the Statement's text is required: removing it is refused; Unamuno has none to remove
+        {"field": "Statement", "counts": {"same": 1, "refused": 1}},
         {"field": "Nickname", "counts": {"write": 1, "remove": 1}},
     ]
 
@@ -685,21 +685,27 @@ async def test_a_parts_value_is_written_to_the_part_and_an_empty_value_can_remov
     assert done["counts"] == {
         "written": 1,
         "replaced": 1,
+        "added": 1,
         "removed": 1,
-        "missing": 2,
+        "same": 1,
         "refused": 1,
     }
     _, name = wiki.find(BAROJA_NAME) or (0, {})
     assert name["statements"]["Name"]["value"] == ["Pío Baroja y Nessi"]
     _, unamuno = wiki.find(UNAMUNO) or (0, {})
     assert "Nickname" not in unamuno["statements"]
+    # the new Name: a part on his page, his record pointing to it
+    [new_name] = [r["target"] for r in unamuno["statements"]["Name"]["value"]]
+    _, part = wiki.find(new_name) or (0, {})
+    assert (part["schema"], part["host"]) == ("Name", UNAMUNO)
+    assert part["statements"]["Name"]["value"] == ["Miguel de Unamuno"]
     removal = next(w for w in wiki.writes if w["statement"] is None)
     assert (removal["subject"], removal["property"]) == (UNAMUNO, "Nickname")
     lines = await report(client, workspace.id, done["report_file_id"])
     refused = next(line for line in lines if line["outcome"] == "refused")
     assert (refused["field"], refused["violations"]) == ("Statement", "required")
-    missing = next(line for line in lines if line["outcome"] == "missing")
-    assert missing["reason"] == "the record has no Name"
+    added = next(line for line in lines if line["outcome"] == "added")
+    assert (added["field"], added["reason"]) == ("Name", "adds a Name to the record")
 
 
 async def test_what_a_mapping_keeps_replaces_or_refuses(
@@ -835,6 +841,112 @@ async def test_a_link_is_found_by_name_or_by_a_field_and_created_once_when_missi
     )
     twice = (await preview_of(client, workspace.id, run_id, version)).json()
     assert twice["rules"][1]["counts"] == {"not_found": 1, "refused": 1}
+
+
+async def test_a_part_is_picked_by_its_matching_fields_added_updated_or_removed(
+    client: httpx.AsyncClient, state: AppState, workspace: Workspace
+) -> None:
+    linked = linked_wiki()
+    linked.add_schema(
+        "Identifier",
+        {
+            "subjectsAreDependent": True,
+            "propertyDefinitions": {
+                "Identifier": {"type": "text", "required": True},
+                "Identifier Type": {"type": "relation", "targetSchemas": ["Identifier Types"]},
+            },
+        },
+    )
+    linked.add_schema("Identifier Types", {"propertyDefinitions": {"URL": {"type": "url"}}})
+    linked.schemas["Person"]["propertyDefinitions"]["Identifier"] = {
+        "type": "relation",
+        "targetSchemas": ["Identifier"],
+        "multiple": True,
+    }
+    viaf, gnd = "sViafTypeAbcde1", "sGndTypeAbcdef1"
+    for subject_id, name in ((viaf, "VIAF"), (gnd, "GND")):
+        linked.add_page(name, {"id": subject_id, "label": name, "schema": "Identifier Types"})
+    linked.extend(
+        BAROJA,
+        {"Identifier": {"propertyType": "relation", "value": [{"target": "sBarojaViafAb12"}]}},
+        {
+            "id": "sBarojaViafAb12",
+            "schema": "Identifier",
+            "host": BAROJA,
+            "statements": {
+                "Identifier": {"propertyType": "text", "value": ["111"]},
+                "Identifier Type": {"propertyType": "relation", "value": [{"target": viaf}]},
+            },
+        },
+    )
+    use(state, linked)
+    await sign_up(client)
+    file = await import_persons(client, workspace.id)
+    rows = await subject_rows(client, workspace.id, file["id"])
+    run_id = await finished_run(
+        state,
+        workspace.id,
+        file["id"],
+        {
+            rows[BAROJA]: {"viaf": "71394592", "gnd": "118652508"},
+            rows[UNAMUNO]: {"viaf": "", "gnd": "118627813"},
+        },
+    )
+    by_type = {"field": "Identifier", "match": ["Identifier Type"], "if_set": "replace"}
+    version = await mapped(
+        client,
+        workspace.id,
+        {
+            **by_type,
+            "fields": {"Identifier": "{viaf}", "Identifier Type": "VIAF"},
+            "if_empty": "remove",
+        },
+    )
+    gnd_row = {**by_type, "fields": {"Identifier": "{gnd}", "Identifier Type": "GND"}}
+    preview = (await preview_of(client, workspace.id, run_id, version)).json()
+    # Baroja's VIAF is replaced; Unamuno has none to remove
+    assert preview["rules"][0]["counts"] == {"replace": 1, "same": 1}
+    changes = {c["title"]: c for e in preview["examples"] for c in e["changes"]}
+    assert changes["Pío Baroja"]["before"] == ["Identifier: 111", "Identifier Type: VIAF"]
+    assert changes["Pío Baroja"]["after"] == ["Identifier: 71394592", "Identifier Type: VIAF"]
+
+    done = await write_back(client, state, workspace.id, run_id, version)
+    assert done["counts"] == {"replaced": 1, "same": 1}
+    _, part = linked.find("sBarojaViafAb12") or (0, {})
+    assert part["statements"]["Identifier"]["value"] == ["71394592"]
+
+    # a GND for each: added as a new part, written with the record in one revision
+    gnd_version = await mapped(client, workspace.id, gnd_row)
+    done = await write_back(client, state, workspace.id, run_id, gnd_version)
+    assert done["counts"] == {"added": 2}
+    # again from the same import: NeoWiki has the parts now
+    again = await write_back(client, state, workspace.id, run_id, gnd_version)
+    assert again["counts"] == {"same": 2}
+    _, unamuno = linked.find(UNAMUNO) or (0, {})
+    [new] = [r["target"] for r in unamuno["statements"]["Identifier"]["value"]]
+    _, part = linked.find(new) or (0, {})
+    assert part["statements"]["Identifier"]["value"] == ["118627813"]
+    assert [r["target"] for r in part["statements"]["Identifier Type"]["value"]] == [gnd]
+    replaced = [w for w in linked.writes if w.get("replaced")]
+    assert len(replaced) == 2
+    assert replaced[0]["replaced"]["dependentSubjects"][0]["schema"] == "Identifier"
+    # Baroja keeps his VIAF next to the new GND
+    _, baroja = linked.find(BAROJA) or (0, {})
+    assert len(baroja["statements"]["Identifier"]["value"]) == 2
+
+    # an empty VIAF removes Baroja's: NeoWiki drops a part nothing points to
+    file2 = await import_persons(client, workspace.id)
+    remove_run = await finished_run(
+        state,
+        workspace.id,
+        file2["id"],
+        {(await subject_rows(client, workspace.id, file2["id"]))[BAROJA]: {"viaf": None}},
+    )
+    done = await write_back(client, state, workspace.id, remove_run, version)
+    assert done["counts"] == {"removed": 1}
+    assert linked.find("sBarojaViafAb12") is None
+    _, baroja = linked.find(BAROJA) or (0, {})
+    assert len(baroja["statements"]["Identifier"]["value"]) == 1
 
 
 async def test_an_edit_in_between_is_a_conflict_and_the_dry_run_has_the_last_word(

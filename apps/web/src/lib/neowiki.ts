@@ -77,6 +77,8 @@ export interface MappableField {
   multiple: boolean
   /** A link's: the Schemas of the records it points to. */
   links?: string[]
+  /** A whole part's (M7.13): its own fields, values and links, a row can set. */
+  part?: { name: string; type: string; links?: string[] }[]
 }
 
 /** The fields of a Schema's records a mapping can write to, by path: the record's own values,
@@ -94,10 +96,26 @@ export function mappableFields(shape: NeoWikiSchemaShape): MappableField[] {
         found.push({ path, type: 'link', multiple: Boolean(p.multiple), links: p.links_to })
       }
       if (p.fields) walk(p.fields)
+      if (p.part_of_the_record && p.fields) {
+        const own = p.fields.filter((f) => f.type !== 'relation' || f.links_to)
+        const part = own.map((f) => ({ name: f.name, type: f.type, links: f.links_to }))
+        found.push({ path, type: 'part', multiple: Boolean(p.multiple), part })
+      }
     }
   }
   walk(shape.properties)
-  return found.filter((f, i) => found.findIndex((g) => g.path === f.path) === i)
+  return found.filter(
+    (f, i) => found.findIndex((g) => g.path === f.path && g.type === f.type) === i,
+  )
+}
+
+/** What a part's row sets, for the mapping's table. */
+export function partText(row: MappingRow): string {
+  const fields = Object.entries(row.fields ?? {})
+    .map(([k, v]) => `${k} ${v}`)
+    .join('; ')
+  const match = row.match?.length ? `, picked by ${row.match.join(', ')}` : ''
+  return `${row.field} part: ${fields}${match}`
 }
 
 /** A linked Schema's own fields, which its records can be found by or created with: from the
