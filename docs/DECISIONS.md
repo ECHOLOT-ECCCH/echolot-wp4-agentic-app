@@ -1167,6 +1167,11 @@ workbench's own Prefect, so as not to bother ACDH; full runs there stay the aim 
   property's value changed since the import; 0.1.1's answers carry no revision (a page's revision,
   for links, comes from MediaWiki's action API). A small window stays between the read and the
   write.
+- **Readable records** (owner, 2026-12-03, on seeing the first import): a record is plain text,
+  not JSON. Values of related Subjects on the same page get columns named by their path, several
+  values share a cell separated by "; ", a Subject on another page shows its label (read once per
+  import), and the bookkeeping the write-back needs (`_neowiki`) is left out of the file's columns.
+  Scripts get the same plain record; whoever needs a related Subject's structure splits on "; ".
 - **Risk.** NeoWiki's REST API is v0, and its documentation asks not to build on it yet. Everything
   NeoWiki-specific stays in one module, tested against a fake and against 0.1.1, and few routes
   are used. NeoWiki has no bulk write: a write-back is one request per Subject, paced.

@@ -204,7 +204,7 @@ async def test_schemas_and_their_properties(client: httpx.AsyncClient, wiki: Fak
 # -- import ---------------------------------------------------------------------------------------
 
 
-async def test_import_reads_subjects_with_their_dependents(
+async def test_import_reads_subjects_as_plain_text(
     client: httpx.AsyncClient, wiki: FakeNeoWiki, workspace: Workspace
 ) -> None:
     await sign_up(client)
@@ -223,17 +223,93 @@ async def test_import_reads_subjects_with_their_dependents(
             {"property": "Equivalent", "code": "required", "severity": "warning", "records": 1}
         ],
     }
+    # the table's columns: plain text, without the write-back's bookkeeping
+    assert file["meta"]["columns"] == ["Label", "Name", "Equivalent", "Statement", "NeoWiki page"]
+    assert file["meta"]["hidden_columns"] == ["_neowiki"]
     unamuno, baroja = await records(client, workspace.id, file["id"])
-    assert unamuno["label"] == "Miguel de Unamuno"
-    assert (
-        unamuno["Equivalent"] == "http://www.wikidata.org/entity/Q185085"
-    )  # one value: not a list
-    assert baroja["Name"] == [{"Name": "Pío Baroja"}]
-    assert baroja["Statement"] == [{"Statement": "Spanish novelist."}]
-    assert (
-        baroja["_neowiki"]["subject"] == BAROJA and baroja["_neowiki"]["page_title"] == "Pío Baroja"
-    )
+    assert unamuno["Label"] == "Miguel de Unamuno"
+    assert unamuno["Equivalent"] == "http://www.wikidata.org/entity/Q185085"
+    assert unamuno["NeoWiki page"] == f"{BASE}/index.php?title=Miguel_de_Unamuno"
+    assert (baroja["Name"], baroja["Statement"]) == ("Pío Baroja", "Spanish novelist.")
+    assert baroja["NeoWiki page"] == f"{BASE}/index.php?title=P%C3%ADo_Baroja"
+    assert baroja["_neowiki"]["subject"] == BAROJA
+    assert baroja["_neowiki"]["page_title"] == "Pío Baroja"
     assert baroja["_neowiki"]["statements"] == {}  # what the write-back compares with
+
+
+async def test_import_names_deeper_values_by_their_path(
+    client: httpx.AsyncClient, wiki: FakeNeoWiki, workspace: Workspace
+) -> None:
+    wiki.add_schema(
+        "Birth",
+        {"subjectsAreDependent": True, "propertyDefinitions": {"Timespan": {"type": "relation"}}},
+    )
+    wiki.add_schema(
+        "Timespan",
+        {
+            "subjectsAreDependent": True,
+            "propertyDefinitions": {"Start": {"type": "date"}, "End": {"type": "date"}},
+        },
+    )
+    wiki.add_schema("Organization", {"propertyDefinitions": {}})
+    wiki.schemas["Person"]["propertyDefinitions"] |= {
+        "Birth": {"type": "relation", "targetSchemas": ["Birth"]},
+        "Member of Group": {
+            "type": "relation",
+            "targetSchemas": ["Organization"],
+            "multiple": True,
+        },
+    }
+    wiki.add_page(
+        "Real Sociedad Bascongada",
+        {"id": "sBascongadaGrp1", "label": "Real Sociedad Bascongada", "schema": "Organization"},
+    )
+    wiki.add_page(
+        "Jorge Oteiza",
+        {
+            "id": "sJorgePerson123",
+            "label": "Jorge Oteiza",
+            "schema": "Person",
+            "statements": {
+                "Name": {"propertyType": "relation", "value": [{"target": "sJorgeNameAbc12"}]},
+                "Birth": {"propertyType": "relation", "value": [{"target": "sJorgeBirthAbc1"}]},
+                "Member of Group": {
+                    "propertyType": "relation",
+                    "value": [{"target": "sBascongadaGrp1"}],
+                },
+            },
+        },
+        {
+            "id": "sJorgeNameAbc12",
+            "schema": "Name",
+            "host": "sJorgePerson123",
+            "statements": {
+                "Name": {"propertyType": "text", "value": ["Jorge Oteiza", "Jorge Oteiza Enbil"]}
+            },
+        },
+        {
+            "id": "sJorgeBirthAbc1",
+            "schema": "Birth",
+            "host": "sJorgePerson123",
+            "statements": {
+                "Timespan": {"propertyType": "relation", "value": [{"target": "sJorgeSpanAbc12"}]}
+            },
+        },
+        {
+            "id": "sJorgeSpanAbc12",
+            "schema": "Timespan",
+            "host": "sJorgeBirthAbc1",
+            "statements": {"Start": {"propertyType": "date", "value": ["1908-10-21"]}},
+        },
+    )
+    await sign_up(client)
+    file = await import_persons(client, workspace.id)
+    oteiza = next(
+        r for r in await records(client, workspace.id, file["id"]) if r["Label"] == "Jorge Oteiza"
+    )
+    assert oteiza["Name"] == "Jorge Oteiza; Jorge Oteiza Enbil"
+    assert oteiza["Birth · Timespan · Start"] == "1908-10-21"
+    assert oteiza["Member of Group"] == "Real Sociedad Bascongada"  # its label, not its ID
 
 
 async def test_import_limits_and_refusals(

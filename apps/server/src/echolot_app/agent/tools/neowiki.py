@@ -82,10 +82,13 @@ async def neowiki_schemas(ctx: RunContext[AgentDeps], name: str | None = None) -
 @neowiki_toolset.tool
 async def neowiki_import(ctx: RunContext[AgentDeps], schema: str, limit: int = 1000) -> ToolReturn:
     """Read a Schema's Subjects from NeoWiki into a new input file of this workspace (newest
-    first, at most `limit`). It only reads, with the user's own account. Each record has the
-    Subject's label and values, the Subjects on its page that it points to inlined (a Person's
-    names and descriptions), and `_neowiki`, where it came from: scripts leave that alone, and
-    the write-back needs it. The answer says what the records lack by the Schema's rules.
+    first, at most `limit`). It only reads, with the user's own account. Each record is plain
+    text: "Label", one column per property (several values in one cell, separated by "; "), the
+    values of the Subjects on its page that it points to in columns named by the path (a
+    Person's "Name" and "Statement"; "Birth · Timespan · Start"), labels for Subjects on other
+    pages, and "NeoWiki page", a link. `_neowiki`, hidden from the table, says where it came
+    from: scripts leave it alone, the write-back needs it. The answer says what the records lack
+    by the Schema's rules.
 
     Args:
         schema: The Schema's name, e.g. "Person".

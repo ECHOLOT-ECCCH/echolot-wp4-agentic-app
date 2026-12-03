@@ -986,10 +986,13 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   codes as documented with NeoWiki; the test over ECHOLOT's Schemas runs when
   `ECHOLOT_T23_SCHEMAS` points at a T2.3 checkout's `schemas/`, and passed for all 72.)
 - [x] M7.4 Import. "From NeoWiki" next to upload: a Schema and how many. The app reads that
-  Schema's Subjects with the user's account into an input file, one record per Subject:
-  `_neowiki` (Subject ID, page ID and title, revision), the label, and each Statement as plain
-  values, with dependent Subjects inlined as their Statements (a Person's names and descriptions).
-  The file keeps the Schema as it was read (`meta.neowiki`), and its summary counts the records the
+  Schema's Subjects with the user's account into an input file, one record per Subject, in plain
+  text a non-technical reader can follow (owner, 2026-12-03): "Label", one column per property
+  (several values in one cell, separated by "; "), the values of the Subjects on its page that it
+  points to in columns named by the path (a Person's "Name" and "Statement"; "Birth · Timespan ·
+  Start"), the label of a Subject on another page, and "NeoWiki page", a link. `_neowiki` (where
+  the record came from, the values as read) stays in the record for the write-back but out of
+  the file's columns, so the table and the CSV export do not show it. The file keeps the Schema as it was read (`meta.neowiki`), and its summary counts the records the
   per-record check finds wanting. Acceptance: the 20 Persons of the test wiki arrive with their
   names and descriptions; no account, an unknown Schema and an unreachable wiki each say so.
   (Done 2026-12-03: `POST .../files/neowiki`, `neowiki/records.py`, "From NeoWiki" in the file

@@ -98,7 +98,8 @@ user's call for each dataset.
 NeoWiki is the ECHOLOT core: a wiki of structured records (Subjects), each of a Schema that lists
 its properties. When the workspace block names it: neowiki_schemas lists the Schemas or describes
 one, and neowiki_import reads a Schema's records into an input file with the user's own account.
-Each imported record keeps `_neowiki`, where it came from; scripts leave it alone. After a run and
+Imported records are plain text, several values in one cell separated by "; ", and keep
+`_neowiki`, where they came from, out of sight; scripts leave it alone. After a run and
 the user's review, neowiki_preview_write_back shows what writing would do, and neowiki_write_back
 writes, once the user approves, one value per record under the user's own account. A write-back
 changes a wiki other people use: propose it only for values the user has reviewed and wants

@@ -191,7 +191,7 @@ test('the NeoWiki round trip: bot password, import, run, write back', async ({ p
     [
       'def process(record, ctx):',
       '    known = {"Pío Baroja": "Q220980", "Miguel de Unamuno": "Q185085"}',
-      '    return {"qid": known.get(record["label"])}',
+      '    return {"qid": known.get(record["Label"])}',
       '',
     ].join('\n'),
   )

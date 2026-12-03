@@ -31,8 +31,22 @@ from echolot_app.crypto import SecretBoxError
 from echolot_app.db import File, FileKind, NeoWikiAccount, NeoWikiWriteback, Run, utcnow
 from echolot_app.neowiki.check import RecordCheck
 from echolot_app.neowiki.client import NeoWikiClient, NeoWikiError, NeoWikiNotFound
-from echolot_app.neowiki.models import PropertyDefinition, Schema, Statement
-from echolot_app.neowiki.records import import_record, raw
+from echolot_app.neowiki.models import (
+    PageSubjects,
+    PropertyDefinition,
+    Schema,
+    Statement,
+    Subject,
+    SubjectSummary,
+)
+from echolot_app.neowiki.records import (
+    HIDDEN,
+    LABEL,
+    import_record,
+    ordered_columns,
+    raw,
+    targets_elsewhere,
+)
 from echolot_app.runs.service import records_reader, result_rows, run_decisions
 
 if TYPE_CHECKING:  # the state builds the agent, whose tools use this module
@@ -141,7 +155,7 @@ async def import_schema(
     from echolot_app.routers.files import store_upload  # the routers import this module
 
     limit = max(1, min(limit, MAX_IMPORT))
-    records: list[dict[str, Any]] = []
+    read: list[tuple[SubjectSummary, PageSubjects, Subject]] = []
     problems: Counter[tuple[str, str, str]] = Counter()
     wanting = 0
     complete = True
@@ -150,7 +164,7 @@ async def import_schema(
         schemas: dict[str, Schema] = {schema_name: schema}
         check = RecordCheck(schema)
         async for summary in client.subjects(schema_name):
-            if len(records) >= limit:
+            if len(read) >= limit:
                 complete = False
                 break
             page = await client.page_subjects(summary.page_id)
@@ -163,11 +177,22 @@ async def import_schema(
                         schemas[other.schema_name] = await client.schema(other.schema_name)
                     except NeoWikiNotFound:
                         schemas[other.schema_name] = Schema.model_validate({})
-            records.append(import_record(main, page, schemas, summary))
+            read.append((summary, page, main))
             found = check(main.statements)
             wanting += bool(found)
             problems.update((v.property_name or "", v.code, v.severity) for v in found)
+        # the labels of the Subjects on other pages that the records point to, each read once
+        labels: dict[str, str] = {}
+        for target in sorted({t for _, page, main in read for t in targets_elsewhere(main, page)}):
+            try:
+                found_subject = await client.subject(target)
+                labels[target] = found_subject.label or found_subject.display_name or target
+            except NeoWikiError:
+                labels[target] = target
         wiki, account = client.url, client.user
+    records = [
+        import_record(main, page, schemas, summary, labels, wiki) for summary, page, main in read
+    ]
     if not records:
         raise NoSubjects(f"NeoWiki has no Subjects of the Schema {schema_name!r}")
 
@@ -178,6 +203,9 @@ async def import_schema(
     )
     file.meta = {
         **file.meta,
+        # the record keeps _neowiki for the write-back; the table and the export leave it out
+        "columns": ordered_columns(list(file.meta.get("columns") or []), schema),
+        "hidden_columns": [HIDDEN],
         "neowiki": {
             "wiki": wiki,
             "schema": schema_name,
@@ -254,7 +282,7 @@ def plan_row(
         row=int(row["row"]),
         subject=origin.get("subject"),
         page_id=origin.get("page_id"),
-        title=origin.get("page_title") or row["input"].get("label"),
+        title=origin.get("page_title") or row["input"].get(LABEL),
     )
     if not plan.subject:
         plan.reason = "the record has no NeoWiki Subject"
