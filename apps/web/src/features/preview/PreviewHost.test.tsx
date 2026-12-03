@@ -61,3 +61,67 @@ describe('PreviewHost records view', () => {
     expect(screen.getByText('rows 100–119 of 120')).toBeInTheDocument()
   })
 })
+
+describe('PreviewHost: a file from NeoWiki', () => {
+  const imported = (neowiki: Record<string, unknown>) => ({
+    ...file,
+    id: 'f2',
+    name: 'neowiki-person-2026-12-03-1000.jsonl',
+    mime: 'application/x-ndjson',
+    meta: { format: 'jsonl', record_count: 120, columns: ['uri', 'name'], neowiki },
+  })
+  const origin = {
+    wiki: 'https://wiki.example.org',
+    schema: 'Person',
+    account: 'Ana@bot',
+    imported_at: '2026-12-03T10:00:00+00:00',
+    count: 120,
+    complete: true,
+    check: { records_wanting: 0, violations: [] },
+  }
+
+  function show(neowiki: Record<string, unknown>) {
+    mockApi([
+      { path: '/api/workspaces/w1/files/f2/records?offset=0', body: page(0) },
+      { path: '/api/workspaces/w1/files', body: [file, imported(neowiki)] },
+    ])
+    act(() => usePreview.getState().openFile('f2'))
+    renderWithProviders(<PreviewHost workspaceId="w1" />)
+  }
+
+  it('says where the records came from', async () => {
+    show(origin)
+    const banner = await screen.findByTestId('neowiki-banner')
+    expect(banner).toHaveTextContent(
+      /^From NeoWiki: Schema Person, 120 records, imported .+ as Ana@bot\.$/,
+    )
+    expect(await screen.findByText('Name 0')).toBeInTheDocument()
+  })
+
+  it('says when the Schema has more, and what the records lack', async () => {
+    show({
+      ...origin,
+      complete: false,
+      check: {
+        records_wanting: 20,
+        violations: [
+          { property: 'Equivalent', code: 'required', severity: 'warning', records: 20 },
+          { property: 'Name', code: 'required', severity: 'warning', records: 1 },
+        ],
+      },
+    })
+    const banner = await screen.findByTestId('neowiki-banner')
+    expect(banner).toHaveTextContent('These are the first 120; the Schema has more.')
+    expect(banner).toHaveTextContent(
+      '20 records lack something: Equivalent required (warning) in 20 records; ' +
+        'Name required (warning) in 1 record.',
+    )
+  })
+
+  it('shows no banner for other files', async () => {
+    act(() => usePreview.getState().openFile('f1'))
+    renderWithProviders(<PreviewHost workspaceId="w1" />)
+    expect(await screen.findByText('Name 0')).toBeInTheDocument()
+    expect(screen.queryByTestId('neowiki-banner')).not.toBeInTheDocument()
+  })
+})

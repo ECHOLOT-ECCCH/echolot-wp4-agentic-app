@@ -20,6 +20,8 @@ export interface FileMeta {
   ragged_rows?: number
   invalid_count?: number
   error?: string
+  /** Set on a file imported from NeoWiki (docs/PLAN.md M7.4). */
+  neowiki?: NeoWikiOrigin
   [key: string]: unknown
 }
 
@@ -236,4 +238,109 @@ export interface ProbeResult {
   model_id: string
   latency_ms: number
   message: string
+}
+
+// --- NeoWiki (docs/PLAN.md 12h) ----------------------------------------------------------------
+
+export interface NeoWikiAccount {
+  /** The bot password's user name (Name@bot); the password never comes back. */
+  username: string
+  updated_at: string
+  last_used_at: string | null
+}
+
+/** Whether this server has a NeoWiki, and the user's account there. */
+export interface NeoWikiStatus {
+  enabled: boolean
+  url: string | null
+  account: NeoWikiAccount | null
+}
+
+/** A property of a Schema as NeoWiki defines it; constraints are `{value, severity}`. */
+export interface NeoWikiPropertyDefinition {
+  type: string
+  description?: string
+  required?: { value: unknown; severity?: string }
+  multiple?: { value: unknown; severity?: string }
+  [key: string]: unknown
+}
+
+export interface NeoWikiViolationCount {
+  property: string
+  code: string
+  severity: string
+  records: number
+}
+
+/** `meta.neowiki` of an imported file: where it came from and what the check found. */
+export interface NeoWikiOrigin {
+  wiki: string
+  schema: string
+  account: string
+  imported_at: string
+  count: number
+  complete: boolean
+  schema_definition?: {
+    propertyDefinitions?: Record<string, NeoWikiPropertyDefinition>
+    [key: string]: unknown
+  }
+  check?: { records_wanting: number; violations: NeoWikiViolationCount[] }
+}
+
+export type NeoWikiOutcome =
+  | 'write'
+  | 'written'
+  | 'same'
+  | 'different'
+  | 'conflict'
+  | 'refused'
+  | 'no_value'
+  | 'missing'
+  | 'failed'
+
+/** Which property gets which value: the row's decision or an output column, in a template. */
+export interface NeoWikiMapping {
+  property: string
+  source: 'decision' | 'column'
+  column?: string
+  template: string
+  replace: boolean
+}
+
+/** One result row in a write-back: what it would do (preview) or did (report). */
+export interface NeoWikiRowPlan {
+  row: number
+  subject: string | null
+  page_id: number | null
+  title: string | null
+  value: string | null
+  imported: unknown
+  outcome: string
+  reason: string
+  violations: Record<string, unknown>[]
+  diff_url: string | null
+}
+
+export interface NeoWikiPreview {
+  wiki: string | null
+  schema_name: string | null
+  property: string
+  property_type: string
+  total: number
+  counts: Record<string, number>
+  examples: NeoWikiRowPlan[]
+}
+
+export interface NeoWikiWriteback {
+  id: string
+  run_id: string
+  status: 'running' | 'done' | 'failed'
+  total: number
+  done: number
+  counts: Record<string, number>
+  mapping: NeoWikiMapping
+  report_file_id: string | null
+  error: string | null
+  created_at: string
+  finished_at: string | null
 }

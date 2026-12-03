@@ -40,6 +40,8 @@ export function mockApi(routes: Route[]) {
         (typeof r.path === 'string' ? url.startsWith(r.path) : r.path.test(url)),
     )
     if (!route) return new Response(JSON.stringify({ detail: 'not found' }), { status: 404 })
+    // a 204 has no body: a Response with one cannot be made
+    if (route.status === 204) return new Response(null, { status: 204 })
     return new Response(JSON.stringify(route.body), {
       status: route.status ?? 200,
       headers: { 'Content-Type': 'application/json' },

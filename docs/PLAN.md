@@ -45,7 +45,7 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.2, NeoWiki accounts (section 12h). M3.4, the owner's acceptance, still needs
+- Next task: M7.6's card in the chat, then M7.7, the browser smoke check (section 12h). M3.4, the owner's acceptance, still needs
   a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
@@ -971,12 +971,13 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   signed in with a bot password, read the 72 Schemas, the 20 Persons, a Person's page with its
   Name and Statement, and the page's revision; the dry run answered `invalid-url` for a bare QID
   and nothing for a Wikidata URI.)
-- [ ] M7.2 NeoWiki accounts. Settings → Keys gains the user's NeoWiki bot password (user name and
+- [x] M7.2 NeoWiki accounts. Settings → Keys gains the user's NeoWiki bot password (user name and
   password), encrypted like the service keys (7.11) and used only by the app: never sent to the
   runner, the model or the logs, and to the browser only as the user name. "Test" signs in.
   Acceptance: stored, tested, replaced and deleted; a wrong password and an unset
   `ECHO_NEOWIKI_URL` answer clearly. (Server side 2026-12-03: `neowiki_accounts`, the routes, tests;
-  the bot password is checked by signing in before it is stored.)
+  the bot password is checked by signing in before it is stored. Done 2026-12-03 with the NeoWiki
+  card in Settings → Keys.)
 - [x] M7.3 The per-record check. A pydantic model built from a Schema when it is needed
   (`create_model`): types, `required`, `multiple`, lengths, ranges and options, answering with
   NeoWiki's codes and severities. Used on import (M7.4) and on the proposed changes (M7.5); its
@@ -984,15 +985,17 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   Acceptance: tests that load ECHOLOT's 72 Schemas. (Done 2026-12-03: `neowiki/check.py`, NeoWiki's
   codes as documented with NeoWiki; the test over ECHOLOT's Schemas runs when
   `ECHOLOT_T23_SCHEMAS` points at a T2.3 checkout's `schemas/`, and passed for all 72.)
-- [ ] M7.4 Import. "From NeoWiki" next to upload: a Schema and how many. The app reads that
+- [x] M7.4 Import. "From NeoWiki" next to upload: a Schema and how many. The app reads that
   Schema's Subjects with the user's account into an input file, one record per Subject:
   `_neowiki` (Subject ID, page ID and title, revision), the label, and each Statement as plain
   values, with dependent Subjects inlined as their Statements (a Person's names and descriptions).
   The file keeps the Schema as it was read (`meta.neowiki`), and its summary counts the records the
   per-record check finds wanting. Acceptance: the 20 Persons of the test wiki arrive with their
   names and descriptions; no account, an unknown Schema and an unreachable wiki each say so.
-  (Server side 2026-12-03: `POST .../files/neowiki`, `neowiki/records.py`, tests.)
-- [ ] M7.5 Write-back. For a run over a NeoWiki file: a mapping (the property; where the value
+  (Done 2026-12-03: `POST .../files/neowiki`, `neowiki/records.py`, "From NeoWiki" in the file
+  list and a banner on the file. Through a local instance, the 20 Persons of a test wiki arrived
+  with their names and descriptions in 1.4 s.)
+- [x] M7.5 Write-back. For a run over a NeoWiki file: a mapping (the property; where the value
   comes from, the row's decision or an output column; a template such as
   `http://www.wikidata.org/entity/{qid}`) gives each row's proposed Statement. Each row is sorted:
   already so (nothing to do), to write (the property is empty), different (it holds another value;
@@ -1005,7 +1008,9 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   file (written, skipped and why, failed) with a link to each change. A second write-back writes
   nothing new. Acceptance: tests against the fake for every outcome. (Server side 2026-12-03: the
   preview works from the import alone; the write runs in the background, `neowiki_writebacks`, and
-  a restart marks an unfinished one failed; tests for each outcome.)
+  a restart marks an unfinished one failed; tests for each outcome. Done 2026-12-03 with the
+  "Write back to NeoWiki" section of the run view. Through a local instance on a test wiki: 8
+  Equivalents written in 4.1 s and read back, a second write-back wrote nothing.)
 - [ ] M7.6 The agent. It sees that a file came from NeoWiki and the Schema's properties. Tools
   `neowiki_schemas`, `neowiki_import(schema, limit)` (no card: it only reads) and
   `neowiki_write_back(run_id, mapping)` (**approval**: the card shows the wiki, the Schema, the
@@ -1018,9 +1023,9 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
 - [ ] M7.7 The browser smoke check covers the round trip against a fake NeoWiki server: import,
   run, decisions, write-back, the report.
 - [ ] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of
-  `demo/people-demo.csv` (without `Equivalent`): import, reconcile with ECHOLOT, decide, write back;
-  the written URIs compared with the file's `wikidata` column; the page histories show the owner's
-  edits; a second write-back writes nothing.
+  `demo/people-demo.csv` (without `Equivalent`): import, reconcile with ECHOLOT, decide (each match
+  checked: the file has a QID for three people only, Goya's deliberately wrong), write back; the
+  page histories show the owner's edits; a second write-back writes nothing.
 
 ## 13. System prompt (outline for `agent/prompts/system.md`)
 
