@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-import { E2E_USER } from './e2e/account'
+import { E2E_USER, NEOWIKI_URL } from './e2e/account'
 
 const baseURL = process.env.E2E_BASE_URL ?? 'http://localhost:5173'
 const apiURL = process.env.E2E_API_URL ?? 'http://127.0.0.1:8000'
@@ -42,9 +42,18 @@ export default defineConfig({
             ECHO_ALLOW_REGISTRATION: '1',
             ECHO_MAIL_BACKEND: 'file',
             ECHO_SITE_URL: baseURL,
+            ECHO_NEOWIKI_URL: `${NEOWIKI_URL}/w`,
           },
           url: `${apiURL}/healthz`,
           reuseExistingServer: !ci,
+          timeout: 60_000,
+        },
+        {
+          command: `uv run python -m tests.neowiki_fake_server --port ${new URL(NEOWIKI_URL).port}`,
+          cwd: '../server',
+          url: `${NEOWIKI_URL}/_healthz`,
+          // always a fresh one: the round trip counts the writes it takes
+          reuseExistingServer: false,
           timeout: 60_000,
         },
         {

@@ -45,7 +45,7 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.6's card in the chat, then M7.7, the browser smoke check (section 12h). M3.4, the owner's acceptance, still needs
+- Next task: M7.8, the owner's acceptance of the NeoWiki round trip (section 12h). M3.4, the owner's acceptance, still needs
   a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
@@ -1021,8 +1021,10 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   names the wiki, the account and a file's Schema; tests with a scripted model go from import to
   an approved write-back. Done 2026-12-03 with the chat's labels and the write-back's approval
   card, which shows NeoWiki's preview of the call before the user allows or denies it.)
-- [ ] M7.7 The browser smoke check covers the round trip against a fake NeoWiki server: import,
-  run, decisions, write-back, the report.
+- [x] M7.7 The browser smoke check covers the round trip against a fake NeoWiki server: import,
+  run, decisions, write-back, the report. (Done 2026-12-03: `apps/server/tests/neowiki_fake_server.py`
+  serves the NeoWiki in memory; the smoke check adds the bot password, imports, runs a script,
+  previews, writes back one value from an output column and opens the report.)
 - [ ] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of
   `demo/people-demo.csv` (without `Equivalent`): import, reconcile with ECHOLOT, decide (each match
   checked: the file has a QID for three people only, Goya's deliberately wrong), write back; the

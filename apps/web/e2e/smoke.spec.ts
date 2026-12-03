@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 import { expect, test, type Page } from '@playwright/test'
 
-import { E2E_USER } from './account'
+import { E2E_USER, NEOWIKI_BOT, NEOWIKI_URL } from './account'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PEOPLE = path.join(HERE, 'fixtures/people.csv')
@@ -161,4 +161,68 @@ test('sign out, sign back in where you were, and pick the model', async ({ page 
   await expect(page.getByRole('button', { name: 'Choose the model' })).toHaveText(/Server default/)
   await row.getByRole('button', { name: 'Remove' }).click()
   await expect(row.getByText('No key')).toBeVisible()
+})
+
+test('the NeoWiki round trip: bot password, import, run, write back', async ({ page, request }) => {
+  // the bot password, against the NeoWiki in memory that playwright.config.ts starts
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const card = page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'NeoWiki', exact: true }) })
+  const signedIn = card.getByText(`Signed in as ${NEOWIKI_BOT.username}`)
+  await signedIn.or(card.getByLabel('User name')).first().waitFor()
+  if (!(await signedIn.isVisible())) {
+    await card.getByLabel('User name').fill(NEOWIKI_BOT.username)
+    await card.getByLabel('Password').fill(NEOWIKI_BOT.password)
+    await card.getByRole('button', { name: 'Save' }).click()
+    await expect(signedIn).toBeVisible()
+  }
+
+  await createWorkspace(page, `NeoWiki ${stamp()}`)
+  await page.getByRole('button', { name: 'From NeoWiki' }).click()
+  await page.getByLabel('Schema').selectOption('Person')
+  await page.getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(page.getByTestId('neowiki-banner')).toContainText('Schema Person, 2 records')
+
+  await page.getByRole('button', { name: /^Script/ }).click()
+  await page.getByLabel('Script code').locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.insertText(
+    [
+      'def process(record, ctx):',
+      '    known = {"Pío Baroja": "Q220980", "Miguel de Unamuno": "Q185085"}',
+      '    return {"qid": known.get(record["label"])}',
+      '',
+    ].join('\n'),
+  )
+  await page.getByLabel('Version note').fill('a QID per person')
+  await page.getByRole('button', { name: 'Save as new version' }).click()
+  await expect(page.getByText('Saved as version 1')).toBeVisible()
+  await page.getByRole('button', { name: 'Run 20' }).click()
+  await expect(page.getByTestId('run-status').first()).toHaveText('done', { timeout: 60_000 })
+
+  await page.getByRole('button', { name: 'Write back to NeoWiki' }).click()
+  await expect(page.getByLabel('Property')).toHaveValue('Equivalent')
+  await page.getByLabel('Source').selectOption('column')
+  await page.getByLabel('Output column').selectOption('qid')
+  await page.getByLabel('Template').fill('http://www.wikidata.org/entity/{value}')
+  await page.getByRole('button', { name: 'Preview' }).click()
+  // Unamuno has his link already; Baroja gets his
+  await expect(page.getByTestId('neowiki-preview')).toContainText('1 to write · 1 already so')
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.getByRole('button', { name: 'Write 1 value to NeoWiki' }).click()
+  await expect(page.getByTestId('neowiki-write').first()).toContainText(
+    '1 written · 1 already so',
+    {
+      timeout: 30_000,
+    },
+  )
+  const writes = (await (await request.get(`${NEOWIKI_URL}/_writes`)).json()) as {
+    statement: { value: string[] }
+  }[]
+  expect(writes).toHaveLength(1)
+  expect(writes[0].statement.value).toEqual(['http://www.wikidata.org/entity/Q220980'])
+
+  await page.getByRole('button', { name: 'Open the report' }).first().click()
+  await expect(page.getByRole('cell', { name: 'written', exact: true })).toBeVisible()
 })
