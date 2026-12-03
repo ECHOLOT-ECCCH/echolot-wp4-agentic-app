@@ -1011,7 +1011,7 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   a restart marks an unfinished one failed; tests for each outcome. Done 2026-12-03 with the
   "Write back to NeoWiki" section of the run view. Through a local instance on a test wiki: 8
   Equivalents written in 4.1 s and read back, a second write-back wrote nothing.)
-- [ ] M7.6 The agent. It sees that a file came from NeoWiki and the Schema's properties. Tools
+- [x] M7.6 The agent. It sees that a file came from NeoWiki and the Schema's properties. Tools
   `neowiki_schemas`, `neowiki_import(schema, limit)` (no card: it only reads) and
   `neowiki_write_back(run_id, mapping)` (**approval**: the card shows the wiki, the Schema, the
   property, and the counts and examples per outcome); CLAUDE.md's approval-gated list gains it. The
@@ -1019,7 +1019,8 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   Acceptance: with the test model, a chat goes from import to write-back. (Server side 2026-12-03:
   the tools, plus `neowiki_preview_write_back` and `neowiki_write_back_status`; the workspace block
   names the wiki, the account and a file's Schema; tests with a scripted model go from import to
-  an approved write-back. The card's counts and examples come with the browser's part.)
+  an approved write-back. Done 2026-12-03 with the chat's labels and the write-back's approval
+  card, which shows NeoWiki's preview of the call before the user allows or denies it.)
 - [ ] M7.7 The browser smoke check covers the round trip against a fake NeoWiki server: import,
   run, decisions, write-back, the report.
 - [ ] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of

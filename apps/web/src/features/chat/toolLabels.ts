@@ -16,5 +16,10 @@ export const TOOL_LABELS: Record<string, string> = {
   run_results: 'Reading run results',
   retry_failed: 'Retrying failed records',
   cancel_run: 'Cancelling a run',
+  neowiki_schemas: 'Reading the NeoWiki Schemas',
+  neowiki_import: 'Importing from NeoWiki',
+  neowiki_preview_write_back: 'Previewing a write-back to NeoWiki',
+  neowiki_write_back: 'Writing to NeoWiki',
+  neowiki_write_back_status: 'Checking a write-back',
   demo_requires_approval: 'Demo action (needs approval)',
 }

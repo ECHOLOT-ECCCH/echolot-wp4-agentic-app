@@ -65,6 +65,8 @@ export const keys = {
     ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes'] as const,
   neowikiWrite: (workspaceId: string, runId: string, writeId: string) =>
     ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes', writeId] as const,
+  neowikiPreview: (workspaceId: string, runId: string, mapping: Record<string, unknown>) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-preview', mapping] as const,
 }
 
 const base = (workspaceId: string) => `/api/workspaces/${workspaceId}`
@@ -628,6 +630,24 @@ export function useNeoWikiPreview(workspaceId: string, runId: string) {
         method: 'POST',
         json: mapping,
       }),
+  })
+}
+
+/** The same preview for a write-back the agent asks to make, on its approval card. The mapping
+ *  goes as the agent gave it, so the server checks it as the tool would. */
+export function useNeoWikiPreviewOf(
+  workspaceId: string,
+  runId: string,
+  mapping: Record<string, unknown>,
+) {
+  return useQuery({
+    queryKey: keys.neowikiPreview(workspaceId, runId, mapping),
+    queryFn: () =>
+      api<NeoWikiPreview>(`${base(workspaceId)}/runs/${runId}/neowiki/preview`, {
+        method: 'POST',
+        json: mapping,
+      }),
+    retry: false, // a refusal is an answer: not a NeoWiki run, no such property, a bad template
   })
 }
 

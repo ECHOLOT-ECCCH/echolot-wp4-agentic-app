@@ -2,9 +2,15 @@ import { PlayIcon } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { CellValue } from '@/features/preview/CellValue'
+import { cellTitle } from '@/lib/cells'
 import { formatCount } from '@/lib/format'
-import { useFiles, useScripts } from '@/lib/queries'
+import { countsText, outcomeLabel } from '@/lib/neowiki'
+import { useFiles, useNeoWiki, useNeoWikiPreviewOf, useScripts } from '@/lib/queries'
 import { usePreview } from '@/lib/uiActions'
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const EXAMPLES = 5
 
 function parseArgs(argsText?: string): Record<string, unknown> {
   try {
@@ -84,6 +90,126 @@ export function ServiceCallArgs({ argsText }: { argsText?: string }) {
         </code>
       </p>
       {body && <pre className="bg-muted max-h-48 overflow-auto rounded p-2 text-xs">{body}</pre>}
+    </div>
+  )
+}
+
+/** What the user approves for neowiki_write_back: the purpose, the wiki, where the values come
+ *  from, and, while the card waits for the decision, what the write would do with each record. */
+export function NeoWikiWriteBackArgs({
+  argsText,
+  workspaceId,
+  awaitingDecision = false,
+}: {
+  argsText?: string
+  workspaceId: string
+  awaitingDecision?: boolean
+}) {
+  const args = parseArgs(argsText)
+  const neowiki = useNeoWiki()
+  const runId = typeof args.run_id === 'string' ? args.run_id.trim() : ''
+  const property = typeof args.property === 'string' ? args.property : ''
+  const template = typeof args.template === 'string' ? args.template : '{value}'
+  const url = neowiki.data?.url
+  const from =
+    args.source === 'column'
+      ? `the output column ${typeof args.column === 'string' ? args.column : '(none named)'}`
+      : "the reviewer's decision"
+  // the tool's own arguments: the server checks them as the tool will
+  const mapping = {
+    property: args.property,
+    source: args.source,
+    column: args.column,
+    template: args.template,
+    replace: args.replace,
+  }
+  return (
+    <div className="flex flex-col gap-1 px-3 py-2 text-sm" data-testid="neowiki-write-back-args">
+      {typeof args.purpose === 'string' && <p className="font-medium">{args.purpose}</p>}
+      <p className="text-muted-foreground text-xs">
+        Writes {property || 'a property'} to NeoWiki{url ? ` at ${url}` : ''}: one edit per record,
+        under your account.
+      </p>
+      <p className="text-muted-foreground text-xs">
+        The value: {from}, as <code>{template}</code>.
+        {args.replace === true && ' It replaces values NeoWiki already has.'}
+      </p>
+      {awaitingDecision &&
+        (UUID_RE.test(runId) && property ? (
+          <WriteBackPreview workspaceId={workspaceId} runId={runId} mapping={mapping} />
+        ) : (
+          <p className="text-muted-foreground text-xs">
+            No preview: the call names no valid run or property.
+          </p>
+        ))}
+    </div>
+  )
+}
+
+/** What the write would do, as of the import; the decision stays with the user either way. */
+function WriteBackPreview({
+  workspaceId,
+  runId,
+  mapping,
+}: {
+  workspaceId: string
+  runId: string
+  mapping: Record<string, unknown>
+}) {
+  const preview = useNeoWikiPreviewOf(workspaceId, runId, mapping)
+  if (preview.isPending) {
+    return <p className="text-muted-foreground text-xs">Checking what it would write…</p>
+  }
+  if (preview.isError) {
+    return (
+      <div className="flex flex-col gap-1 text-xs">
+        <p className="text-destructive">No preview: {preview.error.message}</p>
+        <p className="text-muted-foreground">
+          You can still decide: the write checks every record in NeoWiki again.
+        </p>
+      </div>
+    )
+  }
+  const found = preview.data
+  const cell = 'truncate px-1 py-0.5'
+  return (
+    <div className="flex flex-col gap-1 text-xs" data-testid="neowiki-write-back-preview">
+      <p>
+        Schema {found.schema_name ?? '?'}, property {found.property} ({found.property_type}):{' '}
+        {formatCount(found.total, 'record')}: {countsText(found.counts) || 'nothing to do'}.
+      </p>
+      <p className="text-muted-foreground">
+        As of the import; the write checks every record in NeoWiki again.
+      </p>
+      {found.examples.length > 0 && (
+        <table className="w-full table-fixed border-separate border-spacing-0">
+          <thead className="text-muted-foreground text-left">
+            <tr>
+              {['title', 'value', 'outcome', 'reason'].map((h) => (
+                <th key={h} className="border-b px-1 py-0.5 font-medium">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {found.examples.slice(0, EXAMPLES).map((example) => (
+              <tr key={example.row}>
+                <td className={cell} title={example.title ?? ''}>
+                  {example.title ?? `row ${example.row}`}
+                </td>
+                <td className={cell} title={cellTitle(example.value)}>
+                  <CellValue value={example.value} />
+                </td>
+                <td className={cell}>{outcomeLabel(example.outcome)}</td>
+                <td className={`${cell} text-muted-foreground`} title={example.reason}>
+                  {example.reason}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   )
 }
