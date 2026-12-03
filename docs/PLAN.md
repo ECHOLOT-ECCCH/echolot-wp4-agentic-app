@@ -45,10 +45,10 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.11, the mapping and the write-back by it, then M7.12 and M7.13, links and parts
-  (owner, 2026-12-03; section 12h, DECISIONS 2026-12-03 "Records as trees, and a mapping that
-  writes any field"; M7.10, records as trees and the record view, done). M7.8, the owner's
-  acceptance of the round trip, follows them. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
+- Next task: M7.12 and M7.13, links and parts by the mapping (owner, 2026-12-03; section 12h,
+  DECISIONS 2026-12-03 "Records as trees, and a mapping that writes any field"; M7.10, records
+  as trees, and M7.11, the mapping, done). M7.8, the owner's acceptance of the round trip,
+  follows them. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
   sample takes 5.7 s, 200 records 53 s. Finding for the owner: ECHOLOT returned no candidate for
@@ -381,9 +381,9 @@ retries = 3
 ### 7.8 Tool result and ui-actions (lifted `contracts.py`)
 
 `ToolResult(summary, data, artifacts, ui_actions, cost)` and `to_tool_return` are kept as they
-are. `UiAction.type` becomes one of `open_file`, `open_task`, `open_script`, `open_run`, with
-fields `file_id`, `script_version`, `run_id` and `row`. The ui-actions reach the browser, not the
-model.
+are. `UiAction.type` becomes one of `open_file`, `open_task`, `open_script`, `open_run`,
+`open_mapping` (M7.11), with fields `file_id`, `script_version`, `run_id`, `row` and
+`mapping_version`. The ui-actions reach the browser, not the model.
 
 ### 7.9 Agent tools
 
@@ -395,6 +395,9 @@ model.
 | `search_records(file_id, query, column=None, limit≤20)` | case-insensitive substring |
 | `distinct_values(file_id, column, limit≤50)` | value and count |
 | `choose_columns(file_id, columns)` | the fields the list of a file of nested records shows after the label (M7.10; nested files are profiled, searched and counted by path) |
+| `mapping_read(version=None)`, `mapping_write(schema, rows, note)` | the workspace's mapping, where a write-back puts values in NeoWiki (M7.11); rows checked against the Schema; opens the mapping |
+| `neowiki_preview_write_back(run_id, mapping_version=None)` | what a write-back by the mapping would do, as of the import |
+| `neowiki_write_back(run_id, purpose, mapping_version=None)` | **approval**; the card shows the mapping and its preview; allowing it approves the mapping (M7.11) |
 | `task_read`, `task_update(markdown)` | the agreed description of the function |
 | `list_services`, `service_docs(name)` | from `services/*.md` |
 | `service_call(service, path, purpose, body=None, params=None, method=POST)` | **approval**; one request through the runner, the reply returned; card shows the service, method, path, query and body (2026-11-11) |
@@ -1079,7 +1082,7 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   for paths; any JSON upload with objects inside is nested too. Through a local instance, the test
   wiki's 20 Persons arrived as trees in 2.0 s, Gender read in full, each part with its ID and
   Statements as read.)
-- [ ] M7.11 The mapping, and the write-back by it: values. `neowiki_mappings`, one per workspace in
+- [x] M7.11 The mapping, and the write-back by it: values. `neowiki_mappings`, one per workspace in
   versions like the script; its view and editor in the middle pane ("Mapping" in the left pane,
   the ui-action `open_mapping`); the agent's `mapping_read` and `mapping_write`, each row checked
   against the Schema's shape. A write-back takes a mapping version in place of property, column and
@@ -1091,7 +1094,11 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   approval card shows the mapping's version and that preview. Acceptance: tests against the fake
   for every outcome, a part's value and a removal included; through a local instance on the test
   wiki, a mapping with `Equivalent` and a part's field, written and read back, and a second
-  write-back that writes nothing.
+  write-back that writes nothing. (Done 2026-12-03: `neowiki/mapping.py`, `neowiki/writeback.py`,
+  the Mapping view and editor, the run view's write-back by version, the approval card with the
+  mapping and its preview. On the test wiki through a local instance: Pío Baroja's `Equivalent`
+  written and his Name part's name replaced in 2.1 s, read back; a second write-back wrote
+  nothing; the name put back from a fresh import.)
 - [ ] M7.12 Links by the mapping. A link's target found by name (`subject-labels`) or by one of
   its fields (that Schema's records read once per write-back); a missing one created when the
   row says so, once however many records ask for it (`POST subjects`); a link added, replaced or

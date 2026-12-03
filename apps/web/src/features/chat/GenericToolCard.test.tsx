@@ -12,13 +12,7 @@ const WIKI = 'https://wiki.example.org'
 const RUN = '6f1c9a52-0d7e-4b8a-9a43-2f9a7c1e5b10'
 const PREVIEW = `/api/workspaces/w1/runs/${RUN}/neowiki/preview`
 const STATUS = { path: '/api/neowiki', body: { enabled: true, url: WIKI, account: null } }
-const ARGS = {
-  run_id: RUN,
-  property: 'Equivalent',
-  column: 'top_qid',
-  purpose: 'Add the Wikidata links you chose',
-  template: 'http://www.wikidata.org/entity/{value}',
-}
+const ARGS = { run_id: RUN, purpose: 'Add the Wikidata links you chose', mapping_version: 1 }
 
 const Card = makeGenericToolCard('w1')
 
@@ -52,10 +46,12 @@ describe('the neowiki_write_back approval card', () => {
         body: {
           wiki: WIKI,
           schema_name: 'Person',
-          property: 'Equivalent',
-          property_type: 'url',
-          total: 2,
+          mapping_version: 1,
+          rows: [{ field: 'Equivalent', value: '{qid}', if_set: 'keep', if_empty: 'skip' }],
+          records: 2,
+          changes: 2,
           counts: { write: 1, same: 1 },
+          rules: [{ field: 'Equivalent', counts: { write: 1, same: 1 } }],
           examples: [],
         },
       },
@@ -66,7 +62,7 @@ describe('the neowiki_write_back approval card', () => {
     expect(screen.getByText('Writing to NeoWiki')).toBeInTheDocument()
     expect(screen.getByText('Add the Wikidata links you chose')).toBeInTheDocument()
     expect(await screen.findByTestId('neowiki-write-back-preview')).toHaveTextContent(
-      'Schema Person, property Equivalent (url): 2 records: 1 to write · 1 already so.',
+      '2 records, 2 changes: 1 to write · 1 already so',
     )
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
     await waitFor(() => expect(respond).toHaveBeenCalledWith({ approved: true }))

@@ -2,15 +2,13 @@ import { PlayIcon } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { CellValue } from '@/features/preview/CellValue'
-import { cellTitle } from '@/lib/cells'
+import { PreviewResult } from '@/features/runs/NeoWikiWriteBack'
 import { formatCount } from '@/lib/format'
-import { countsText, outcomeLabel } from '@/lib/neowiki'
+import { IF_EMPTY_LABELS, IF_SET_LABELS } from '@/lib/neowiki'
 import { useFiles, useNeoWiki, useNeoWikiPreviewOf, useScripts } from '@/lib/queries'
 import { usePreview } from '@/lib/uiActions'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const EXAMPLES = 5
 
 function parseArgs(argsText?: string): Record<string, unknown> {
   try {
@@ -94,9 +92,9 @@ export function ServiceCallArgs({ argsText }: { argsText?: string }) {
   )
 }
 
-/** What the user approves for neowiki_write_back: the purpose, the wiki, the output column the
- *  values come from, and, while the card waits for Allow or Deny, what the write would do with
- *  each record. */
+/** What the user approves for neowiki_write_back: the purpose, the wiki, the version of the
+ *  mapping, and, while the card waits for Allow or Deny, what the write would do with each
+ *  record. Allowing it approves the mapping (DECISIONS 2026-12-03). */
 export function NeoWikiWriteBackArgs({
   argsText,
   workspaceId,
@@ -109,35 +107,21 @@ export function NeoWikiWriteBackArgs({
   const args = parseArgs(argsText)
   const neowiki = useNeoWiki()
   const runId = typeof args.run_id === 'string' ? args.run_id.trim() : ''
-  const property = typeof args.property === 'string' ? args.property : ''
-  const template = typeof args.template === 'string' ? args.template : '{value}'
+  const version = typeof args.mapping_version === 'number' ? args.mapping_version : null
   const url = neowiki.data?.url
-  const column = typeof args.column === 'string' ? args.column : '(none named)'
-  // the tool's own arguments: the server checks them as the tool will
-  const mapping = {
-    property: args.property,
-    column: args.column,
-    template: args.template,
-    replace: args.replace,
-  }
   return (
     <div className="flex flex-col gap-1 px-3 py-2 text-sm" data-testid="neowiki-write-back-args">
       {typeof args.purpose === 'string' && <p className="font-medium">{args.purpose}</p>}
       <p className="text-muted-foreground text-xs">
-        Writes {property || 'a property'} to NeoWiki{url ? ` at ${url}` : ''}: one edit per record,
-        under your account.
-      </p>
-      <p className="text-muted-foreground text-xs">
-        The value from column {column}, as <code>{template}</code>.
-        {args.replace === true && ' It replaces values NeoWiki already has.'}
+        Writes to NeoWiki{url ? ` at ${url}` : ''} by{' '}
+        {version ? `mapping version ${version}` : 'the latest version of the mapping'}: each change
+        an edit under your account. Allowing it approves the mapping.
       </p>
       {awaitingDecision &&
-        (UUID_RE.test(runId) && property ? (
-          <WriteBackPreview workspaceId={workspaceId} runId={runId} mapping={mapping} />
+        (UUID_RE.test(runId) ? (
+          <WriteBackPreview workspaceId={workspaceId} runId={runId} version={version} />
         ) : (
-          <p className="text-muted-foreground text-xs">
-            No preview: the call names no valid run or property.
-          </p>
+          <p className="text-muted-foreground text-xs">No preview: the call names no valid run.</p>
         ))}
     </div>
   )
@@ -147,13 +131,13 @@ export function NeoWikiWriteBackArgs({
 function WriteBackPreview({
   workspaceId,
   runId,
-  mapping,
+  version,
 }: {
   workspaceId: string
   runId: string
-  mapping: Record<string, unknown>
+  version: number | null
 }) {
-  const preview = useNeoWikiPreviewOf(workspaceId, runId, mapping)
+  const preview = useNeoWikiPreviewOf(workspaceId, runId, version)
   if (preview.isPending) {
     return <p className="text-muted-foreground text-xs">Checking what it would write…</p>
   }
@@ -162,51 +146,43 @@ function WriteBackPreview({
       <div className="flex flex-col gap-1 text-xs">
         <p className="text-destructive">No preview: {preview.error.message}</p>
         <p className="text-muted-foreground">
-          You can still decide: the write checks every record in NeoWiki again.
+          You can still decide: the write checks every change in NeoWiki again.
         </p>
       </div>
     )
   }
   const found = preview.data
-  const cell = 'truncate px-1 py-0.5'
   return (
-    <div className="flex flex-col gap-1 text-xs" data-testid="neowiki-write-back-preview">
+    <div className="flex flex-col gap-2 text-xs" data-testid="neowiki-write-back-preview">
       <p>
-        Schema {found.schema_name ?? '?'}, property {found.property} ({found.property_type}):{' '}
-        {formatCount(found.total, 'record')}: {countsText(found.counts) || 'nothing to do'}.
+        Mapping version {found.mapping_version} for {found.schema_name}:
       </p>
-      <p className="text-muted-foreground">
-        As of the import; the write checks every record in NeoWiki again.
-      </p>
-      {found.examples.length > 0 && (
-        <table className="w-full table-fixed border-separate border-spacing-0">
-          <thead className="text-muted-foreground text-left">
-            <tr>
-              {['title', 'value', 'outcome', 'reason'].map((h) => (
-                <th key={h} className="border-b px-1 py-0.5 font-medium">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {found.examples.slice(0, EXAMPLES).map((example) => (
-              <tr key={example.row}>
-                <td className={cell} title={example.title ?? ''}>
-                  {example.title ?? `row ${example.row}`}
-                </td>
-                <td className={cell} title={cellTitle(example.value)}>
-                  <CellValue value={example.value} />
-                </td>
-                <td className={cell}>{outcomeLabel(example.outcome)}</td>
-                <td className={`${cell} text-muted-foreground`} title={example.reason}>
-                  {example.reason}
-                </td>
-              </tr>
+      <table className="w-full table-fixed border-separate border-spacing-0">
+        <thead className="text-muted-foreground text-left">
+          <tr>
+            {['In NeoWiki', 'Value', 'If it holds a value', 'If empty'].map((h) => (
+              <th key={h} className="border-b px-1 py-0.5 font-medium">
+                {h}
+              </th>
             ))}
-          </tbody>
-        </table>
-      )}
+          </tr>
+        </thead>
+        <tbody>
+          {found.rows.map((row, i) => (
+            <tr key={i}>
+              <td className="truncate px-1 py-0.5" title={row.field}>
+                {row.field}
+              </td>
+              <td className="truncate px-1 py-0.5 font-mono" title={row.value}>
+                {row.value || '—'}
+              </td>
+              <td className="truncate px-1 py-0.5">{IF_SET_LABELS[row.if_set]}</td>
+              <td className="truncate px-1 py-0.5">{IF_EMPTY_LABELS[row.if_empty]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <PreviewResult preview={found} compact />
     </div>
   )
 }

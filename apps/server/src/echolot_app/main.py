@@ -17,7 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from echolot_app import __version__
 from echolot_app.auth import CSRF_HEADER
 from echolot_app.logging import configure_logging
-from echolot_app.neowiki.service import mark_interrupted
+from echolot_app.neowiki.writeback import mark_interrupted
 from echolot_app.routers import (
     admin,
     auth,

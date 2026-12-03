@@ -5,20 +5,11 @@ import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
-import { CellValue } from '@/features/preview/CellValue'
-import { cellTitle } from '@/lib/cells'
+import { RecordTree } from '@/features/preview/RecordTree'
 import { formatCount, formatDate } from '@/lib/format'
+import { countsText, outcomeLabel, pendingCount, writeQuestion } from '@/lib/neowiki'
 import {
-  countsText,
-  defaultColumn,
-  defaultProperty,
-  defaultTemplate,
-  ENTITY_TEMPLATE,
-  outcomeLabel,
-  writableProperties,
-  writeQuestion,
-} from '@/lib/neowiki'
-import {
+  useMappings,
   useNeoWiki,
   useNeoWikiPreview,
   useNeoWikiWrite,
@@ -26,7 +17,7 @@ import {
   useStartNeoWikiWrite,
 } from '@/lib/queries'
 import type {
-  NeoWikiMapping,
+  NeoWikiExample,
   NeoWikiOrigin,
   NeoWikiPreview,
   NeoWikiWriteback,
@@ -44,19 +35,17 @@ const STATUS_STYLES: Record<NeoWikiWriteback['status'], string> = {
 
 const field = 'bg-background h-6 rounded-md border px-1'
 
-/** Writing a run's values back to the NeoWiki records its input came from (PLAN M7.5): which
- *  property gets which value, a preview of what each record would get, then the write, made
- *  under the user's own account after a confirmation. */
+/** Writing a run's values back to the NeoWiki records its input came from (PLAN M7.5, M7.11): a
+ *  version of the workspace's mapping says where they go; a preview shows what each record would
+ *  get, then the write is made under the user's own account after a confirmation. */
 export function NeoWikiWriteBack({
   workspaceId,
   run,
   origin,
-  outputColumns,
 }: {
   workspaceId: string
   run: RunRecord
   origin: NeoWikiOrigin
-  outputColumns: string[]
 }) {
   const [open, setOpen] = useState(false)
   const writes = useNeoWikiWrites(workspaceId, run.id)
@@ -97,7 +86,6 @@ export function NeoWikiWriteBack({
             workspaceId={workspaceId}
             run={run}
             origin={origin}
-            outputColumns={outputColumns}
             running={running}
             onStarted={setFollowedId}
           />
@@ -113,51 +101,41 @@ function WriteForm({
   workspaceId,
   run,
   origin,
-  outputColumns,
   running,
   onStarted,
 }: {
   workspaceId: string
   run: RunRecord
   origin: NeoWikiOrigin
-  outputColumns: string[]
   running: boolean
   onStarted: (writeId: string) => void
 }) {
   const status = useNeoWiki()
-  const properties = writableProperties(origin)
-  const [property, setProperty] = useState(() => defaultProperty(properties))
-  // null: the default, known once the run's output columns have arrived
-  const [column, setColumn] = useState<string | null>(null)
-  // null: the default for the property and the column
-  const [template, setTemplate] = useState<string | null>(null)
-  const [replace, setReplace] = useState(false)
+  const mappings = useMappings(workspaceId)
+  const open = usePreview((s) => s.open)
+  // null: the latest version
+  const [chosen, setChosen] = useState<number | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const preview = useNeoWikiPreview(workspaceId, run.id)
   const start = useStartNeoWikiWrite(workspaceId, run.id)
+  const versions = mappings.data ?? []
+  const mapping = versions.find((m) => m.version === chosen) ?? versions[0]
 
-  if (properties.length === 0) {
+  if (mappings.isPending) return <p className="text-muted-foreground">Loading the mapping…</p>
+  if (!mapping) {
     return (
       <p className="text-muted-foreground">
-        The Schema {origin.schema} has no property a write-back can set yet (url, text, select, date
-        or number).
+        No mapping yet: it says where the run's values go in NeoWiki.{' '}
+        <button type="button" className="underline" onClick={() => open({ kind: 'mapping' })}>
+          Open the Mapping
+        </button>{' '}
+        to make one, or ask the agent to draft it.
       </p>
     )
   }
-
-  const type = properties.find((p) => p.name === property)?.type ?? ''
-  const valueColumn = column ?? defaultColumn(outputColumns)
-  const mapping: NeoWikiMapping = {
-    property,
-    column: valueColumn,
-    template: template ?? defaultTemplate(valueColumn, type),
-    replace,
-  }
-  // a preview counts only for the mapping it was made for
-  const shown =
-    preview.data && JSON.stringify(preview.variables) === JSON.stringify(mapping)
-      ? preview.data
-      : null
+  const version = mapping.version
+  // a preview counts only for the version it was made for
+  const shown = preview.data && preview.variables === version ? preview.data : null
   const blocked = !status.data
     ? null
     : !status.data.enabled
@@ -165,16 +143,17 @@ function WriteForm({
       : !status.data.account
         ? 'no-account'
         : null
+  const pending = shown ? pendingCount(shown.counts) : 0
 
   function runPreview() {
     setProblem(null)
-    preview.mutate(mapping, { onError: (error) => setProblem(error.message) })
+    preview.mutate(version, { onError: (error) => setProblem(error.message) })
   }
 
   function write(found: NeoWikiPreview) {
     if (!confirm(writeQuestion(found, origin))) return
     setProblem(null)
-    start.mutate(mapping, {
+    start.mutate(version, {
       onSuccess: (started) => {
         onStarted(started.id)
         preview.reset()
@@ -185,64 +164,33 @@ function WriteForm({
 
   return (
     <>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 pt-1">
-        <label htmlFor="neowiki-property" className="text-muted-foreground">
-          Property
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <label htmlFor="neowiki-mapping" className="text-muted-foreground">
+          Mapping
         </label>
         <select
-          id="neowiki-property"
-          className={`${field} justify-self-start`}
-          value={property}
-          onChange={(e) => {
-            setProperty(e.target.value)
-            setTemplate(null)
-          }}
+          id="neowiki-mapping"
+          className={field}
+          value={version}
+          onChange={(e) => setChosen(Number(e.target.value))}
         >
-          {properties.map((p) => (
-            <option key={p.name} value={p.name}>
-              {p.name} ({p.type})
+          {versions.map((m, i) => (
+            <option key={m.version} value={m.version}>
+              v{m.version} · {m.schema_name}
+              {i === 0 ? ' · latest' : ''}
             </option>
           ))}
         </select>
-        <label htmlFor="neowiki-column" className="text-muted-foreground">
-          Value from
-        </label>
-        <select
-          id="neowiki-column"
-          aria-label="Value from"
-          className={`${field} justify-self-start`}
-          value={valueColumn}
-          required
-          disabled={outputColumns.length === 0}
-          onChange={(e) => {
-            setColumn(e.target.value)
-            setTemplate(null)
-          }}
-        >
-          {outputColumns.length === 0 && <option value="">no output column</option>}
-          {outputColumns.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="neowiki-template" className="text-muted-foreground">
-          Template
-        </label>
-        <input
-          id="neowiki-template"
-          className={`${field} px-2 font-mono`}
-          value={mapping.template}
-          onChange={(e) => setTemplate(e.target.value)}
-        />
-        <p className="text-muted-foreground col-start-2">
-          {`{value} is the column's value, e.g. ${ENTITY_TEMPLATE} for a QID`}
-        </p>
+        <span className="text-muted-foreground">{mapping.rows.map((r) => r.field).join(', ')}</span>
+        <Button size="xs" variant="ghost" onClick={() => open({ kind: 'mapping', version })}>
+          Open
+        </Button>
       </div>
-      <label className="flex items-center gap-2">
-        <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-        replace values NeoWiki already has
-      </label>
+      {mapping.schema_name !== origin.schema && (
+        <p className="text-amber-800 dark:text-amber-300">
+          This version is for {mapping.schema_name}; the run's records are {origin.schema}.
+        </p>
+      )}
       {blocked === 'off' && (
         <p className="text-muted-foreground">NeoWiki is not set up on this server.</p>
       )}
@@ -256,83 +204,98 @@ function WriteForm({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={preview.isPending || !valueColumn}
-          onClick={runPreview}
-        >
+        <Button size="xs" variant="outline" disabled={preview.isPending} onClick={runPreview}>
           {preview.isPending ? 'Previewing…' : 'Preview'}
         </Button>
         {shown && (
           <Button
             size="xs"
-            disabled={
-              (shown.counts.write ?? 0) === 0 || Boolean(blocked) || running || start.isPending
-            }
+            disabled={pending === 0 || Boolean(blocked) || running || start.isPending}
             title={running ? 'A write-back of this run is still going on' : undefined}
             onClick={() => write(shown)}
           >
-            Write {formatCount(shown.counts.write ?? 0, 'value')} to NeoWiki
+            Write {formatCount(pending, 'change')} to NeoWiki
           </Button>
         )}
       </div>
       {problem && <p className="text-destructive">{problem}</p>}
-      {shown && <PreviewResult preview={shown} />}
+      {shown && <PreviewResult preview={shown} subjectUrl={origin.subject_url} />}
     </>
   )
 }
 
-function PreviewResult({ preview }: { preview: NeoWikiPreview }) {
-  const cell = 'max-w-72 truncate border-b px-2 py-1'
+/** What a write-back would do: the counts, per row of the mapping, and a few records with their
+ *  changes shown where they land. */
+export function PreviewResult({
+  preview,
+  subjectUrl,
+  compact = false,
+}: {
+  preview: NeoWikiPreview
+  subjectUrl?: string | null
+  compact?: boolean
+}) {
   return (
     <div className="flex flex-col gap-2" data-testid="neowiki-preview">
       <p>
-        <span className="font-medium">{formatCount(preview.total, 'record')}:</span>{' '}
+        <span className="font-medium">
+          {formatCount(preview.records, 'record')}, {formatCount(preview.changes, 'change')}:
+        </span>{' '}
         {countsText(preview.counts) || 'nothing to do'}
       </p>
+      <ul className="flex flex-col gap-0.5">
+        {preview.rules.map((rule, i) => (
+          <li key={i}>
+            <span className="font-medium">{rule.field}</span>
+            <span className="text-muted-foreground">: {countsText(rule.counts) || 'nothing'}</span>
+          </li>
+        ))}
+      </ul>
       <p className="text-muted-foreground">
-        As of the import. The write checks each record in NeoWiki again right before it changes it.
+        As of the import. The write checks each change in NeoWiki again right before it makes it.
       </p>
       {preview.examples.length > 0 && (
-        <table className="w-max min-w-full border-separate border-spacing-0">
-          <thead>
-            <tr>
-              {['title', 'value', 'outcome', 'reason'].map((h) => (
-                <th key={h} className="border-b px-2 py-1 text-left font-medium">
-                  {h}
-                </th>
+        <div className="flex flex-col gap-1">
+          {preview.examples.slice(0, compact ? 3 : undefined).map((example) => (
+            <Example key={example.row} example={example} subjectUrl={subjectUrl} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Example({ example, subjectUrl }: { example: NeoWikiExample; subjectUrl?: string | null }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="rounded-md border" data-testid="neowiki-example">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-1 px-2 py-1 text-left"
+      >
+        <ChevronRightIcon
+          className={`size-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+        <span className="font-medium">{example.title ?? `row ${example.row}`}</span>
+        <span className="text-muted-foreground truncate">
+          {example.changes.map((c) => `${c.field}: ${outcomeLabel(c.outcome)}`).join(' · ')}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t">
+          <RecordTree record={example.record} subjectUrl={subjectUrl} changes={example.changes} />
+          <ul className="text-muted-foreground flex flex-col gap-0.5 px-3 pb-2">
+            {example.changes
+              .filter((c) => c.reason)
+              .map((c, i) => (
+                <li key={i}>
+                  {c.field}: {c.reason}
+                </li>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {preview.examples.map((example) => (
-              <tr key={example.row}>
-                <td className={cell} title={example.title ?? ''}>
-                  {example.record_url ? (
-                    <a
-                      href={example.record_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline underline-offset-2"
-                    >
-                      {example.title ?? `row ${example.row}`}
-                    </a>
-                  ) : (
-                    (example.title ?? `row ${example.row}`)
-                  )}
-                </td>
-                <td className={cell} title={cellTitle(example.value)}>
-                  <CellValue value={example.value} />
-                </td>
-                <td className={cell}>{outcomeLabel(example.outcome)}</td>
-                <td className={`${cell} text-muted-foreground`} title={example.reason}>
-                  {example.reason}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+          </ul>
+        </div>
       )}
     </div>
   )
@@ -359,7 +322,7 @@ function FollowedWrite({ write }: { write: NeoWikiWriteback }) {
   if (write.status === 'running') {
     return (
       <div className="flex flex-col gap-1" data-testid="neowiki-write">
-        <p>Writing {write.mapping.property} to NeoWiki…</p>
+        <p>Writing to NeoWiki by mapping version {write.mapping.version}…</p>
         <div className="flex items-center gap-2">
           <Progress
             value={write.total ? Math.round((write.done / write.total) * 100) : 0}
@@ -401,7 +364,7 @@ function EarlierWrites({ writes }: { writes: NeoWikiWriteback[] }) {
             <Badge variant="outline" className={STATUS_STYLES[write.status]}>
               {write.status}
             </Badge>
-            <span>{write.mapping.property}</span>
+            <span>mapping v{write.mapping.version}</span>
             {countsText(write.counts) && (
               <span className="text-muted-foreground">{countsText(write.counts)}</span>
             )}

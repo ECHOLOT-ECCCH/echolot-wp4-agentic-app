@@ -15,8 +15,8 @@ import pytest
 from sqlalchemy import func, select
 
 from echolot_app import tree
-from echolot_app.db import FileKind, NeoWikiAccount, NeoWikiWriteback, Run, Script
-from echolot_app.neowiki.service import mark_interrupted
+from echolot_app.db import File, FileKind, NeoWikiAccount, NeoWikiWriteback, Run, Script
+from echolot_app.neowiki.writeback import mark_interrupted
 from echolot_app.routers.files import store_upload
 from echolot_app.settings import Settings
 from echolot_app.state import AppState
@@ -36,9 +36,9 @@ from .neowiki_fake import (
     person_wiki,
 )
 
-ENTITY = "http://www.wikidata.org/entity/{value}"
+ENTITY = "http://www.wikidata.org/entity/{qid}"
 RECORD = "https://wiki.example.org/wiki/Special:Subject/"  # the fake's own address form
-EQUIVALENT = {"property": "Equivalent", "column": "qid", "template": ENTITY}
+EQUIVALENT = {"field": "Equivalent", "value": ENTITY}
 
 
 @pytest.fixture
@@ -140,14 +140,39 @@ async def finished_run(
         return run.id
 
 
+async def save_mapping(
+    client: httpx.AsyncClient, wid: uuid.UUID, *rows: dict[str, Any], schema: str = "Person"
+) -> httpx.Response:
+    return await client.post(
+        f"/api/workspaces/{wid}/neowiki/mappings",
+        json={"schema_name": schema, "rows": list(rows), "note": "a test"},
+    )
+
+
+async def mapped(client: httpx.AsyncClient, wid: uuid.UUID, *rows: dict[str, Any]) -> int:
+    saved = await save_mapping(client, wid, *rows)
+    assert saved.status_code == 201, saved.text
+    return int(saved.json()["version"])
+
+
+async def preview_of(
+    client: httpx.AsyncClient, wid: uuid.UUID, run_id: uuid.UUID, version: int | None = None
+) -> httpx.Response:
+    return await client.post(
+        f"/api/workspaces/{wid}/runs/{run_id}/neowiki/preview", json={"mapping_version": version}
+    )
+
+
 async def write_back(
     client: httpx.AsyncClient,
     state: AppState,
     wid: uuid.UUID,
     run_id: uuid.UUID,
-    mapping: dict[str, Any],
+    version: int | None = None,
 ) -> dict[str, Any]:
-    started = await client.post(f"/api/workspaces/{wid}/runs/{run_id}/neowiki/writes", json=mapping)
+    started = await client.post(
+        f"/api/workspaces/{wid}/runs/{run_id}/neowiki/writes", json={"mapping_version": version}
+    )
     assert started.status_code == 202, started.text
     await asyncio.gather(*state.tasks)
     done = await client.get(
@@ -210,13 +235,8 @@ async def test_schemas_and_their_properties(client: httpx.AsyncClient, wiki: Fak
     await sign_up(client)
     assert (await client.get("/api/neowiki/schemas")).json() == ["Name", "Person", "Statement"]
     person = (await client.get("/api/neowiki/schemas/Person")).json()
-    assert person["dependent"] is False and person["write_back_can_set"] == ["Equivalent"]
-    assert {
-        "name": "Equivalent",
-        "type": "url",
-        "required": True,
-        "write_back": True,
-    } in person["properties"]
+    assert person["dependent"] is False
+    assert {"name": "Equivalent", "type": "url", "required": True} in person["properties"]
     assert person["links"] == {} and person["linked_records"] == {}
     assert (await client.get("/api/neowiki/schemas/Place")).status_code == 404
 
@@ -524,7 +544,51 @@ async def test_import_limits_and_refusals(
 # -- write-back -----------------------------------------------------------------------------------
 
 
-async def test_a_write_back_writes_the_accepted_values_once(
+async def test_a_mapping_is_kept_in_versions_and_checked_against_the_schema(
+    client: httpx.AsyncClient, state: AppState, workspace: Workspace
+) -> None:
+    use(state, linked_wiki())
+    base = f"/api/workspaces/{workspace.id}/neowiki/mappings"
+    no_account = await save_mapping(client, workspace.id, EQUIVALENT)
+    assert no_account.status_code == 409 and "bot password" in no_account.json()["detail"]
+    await sign_up(client)
+    first = (await save_mapping(client, workspace.id, EQUIVALENT)).json()
+    assert (first["version"], first["schema_name"], first["author"]) == (1, "Person", "user")
+    assert first["rows"] == [
+        {"field": "Equivalent", "value": ENTITY, "if_set": "keep", "if_empty": "skip"}
+    ]
+    # a part's field: a Person's Name is its Name part's name; a part's part's field by path
+    name = {"field": "Name", "value": "{name}", "if_set": "replace"}
+    second = await save_mapping(client, workspace.id, EQUIVALENT, name)
+    assert second.status_code == 201 and second.json()["version"] == 2
+    listed = (await client.get(base)).json()
+    assert [m["version"] for m in listed] == [2, 1]
+    assert (await client.get(f"{base}/1")).json()["rows"] == first["rows"]
+    assert (await client.get(f"{base}/9")).status_code == 404
+
+    refused = await save_mapping(
+        client,
+        workspace.id,
+        {"field": "Born", "value": "x"},
+        {"field": "Gender", "value": "male"},
+        {"field": "Gender · URL", "value": "x"},
+        {"field": "Birth", "value": "x"},
+        {"field": "Equivalent", "value": ""},
+        EQUIVALENT,
+        EQUIVALENT,
+    )
+    assert refused.status_code == 422
+    detail = refused.json()["detail"]
+    assert "row 1 (Born): Person has no field 'Born'" in detail
+    assert "row 2 (Gender): writing links comes with M7.12" in detail
+    assert "row 3 (Gender · URL): Gender links to records on other pages" in detail
+    assert "row 4 (Birth): writing parts comes with M7.13" in detail
+    assert "row 5 (Equivalent): no value, and nothing to remove" in detail
+    assert "row 7 (Equivalent): the same field as row 5" in detail
+    assert [m["version"] for m in (await client.get(base)).json()] == [2, 1]
+
+
+async def test_a_write_back_writes_by_the_mapping_once(
     client: httpx.AsyncClient, state: AppState, wiki: FakeNeoWiki, workspace: Workspace
 ) -> None:
     await sign_up(client)
@@ -536,51 +600,114 @@ async def test_a_write_back_writes_the_accepted_values_once(
         file["id"],
         {rows[BAROJA]: {"qid": "Q220980"}, rows[UNAMUNO]: {"qid": "Q185085"}},
     )
-    base = f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki"
+    no_mapping = await preview_of(client, workspace.id, run_id)
+    assert no_mapping.status_code == 409 and "No mapping yet" in no_mapping.json()["detail"]
+    version = await mapped(client, workspace.id, EQUIVALENT)
 
-    preview = (await client.post(f"{base}/preview", json=EQUIVALENT)).json()
-    assert preview["counts"] == {"write": 1, "same": 1}
-    assert (preview["schema_name"], preview["property_type"], preview["total"]) == (
+    preview = (await preview_of(client, workspace.id, run_id)).json()
+    assert (preview["schema_name"], preview["mapping_version"], preview["records"]) == (
         "Person",
-        "url",
+        version,
         2,
     )
+    assert preview["counts"] == {"write": 1, "same": 1}
+    assert preview["rules"] == [{"field": "Equivalent", "counts": {"write": 1, "same": 1}}]
+    [first, *_] = preview["examples"]
+    [change] = first["changes"]
+    assert (change["subject"], change["property"], change["after"]) == (
+        BAROJA,
+        "Equivalent",
+        ["http://www.wikidata.org/entity/Q220980"],
+    )
+    # the record to mark the change on: each Subject with its ID, not its Statements as read
+    assert first["record"]["_neowiki"]["subject"] == BAROJA
+    assert "statements" not in first["record"]["_neowiki"]
     assert wiki.writes == []  # a preview writes nothing
 
-    done = await write_back(client, state, workspace.id, run_id, EQUIVALENT)
-    assert done["status"] == "done" and done["counts"] == {"same": 1, "written": 1}
+    done = await write_back(client, state, workspace.id, run_id)
+    assert done["status"] == "done" and done["counts"] == {"written": 1, "same": 1}
+    assert done["mapping"]["version"] == version
     [write] = wiki.writes
     assert write["subject"] == BAROJA and write["property"] == "Equivalent"
     assert write["statement"] == {
         "propertyType": "url",
         "value": ["http://www.wikidata.org/entity/Q220980"],
     }
-    assert write["comment"].startswith("ECHOLOT workbench: Equivalent from run ")
-    assert write["comment"].endswith(", column qid")
+    assert write["comment"] == f"ECHOLOT workbench: mapping v{version}, run {str(run_id)[:8]}"
     lines = {
         line["subject"]: line for line in await report(client, workspace.id, done["report_file_id"])
     }
     assert lines[BAROJA]["outcome"] == "written"
+    assert lines[BAROJA]["after"] == "http://www.wikidata.org/entity/Q220980"
     assert lines[BAROJA]["diff_url"].startswith(f"{BASE}/index.php?diff=")
     assert lines[BAROJA]["record_url"] == f"{RECORD}{BAROJA}"
     assert lines[UNAMUNO]["outcome"] == "same"
 
-    again = await write_back(client, state, workspace.id, run_id, EQUIVALENT)
+    again = await write_back(client, state, workspace.id, run_id)
     assert again["counts"] == {"same": 2} and len(wiki.writes) == 1  # nothing new
 
 
-async def test_a_write_back_leaves_what_it_should_not_write(
+async def test_a_parts_value_is_written_to_the_part_and_an_empty_value_can_remove(
     client: httpx.AsyncClient, state: AppState, wiki: FakeNeoWiki, workspace: Workspace
 ) -> None:
+    wiki.schemas["Person"]["propertyDefinitions"]["Nickname"] = {"type": "text"}
+    wiki.extend(UNAMUNO, {"Nickname": {"propertyType": "text", "value": ["Don Miguel"]}})
     await sign_up(client)
     file = await import_persons(client, workspace.id)
     rows = await subject_rows(client, workspace.id, file["id"])
+    run_id = await finished_run(
+        state,
+        workspace.id,
+        file["id"],
+        {
+            rows[BAROJA]: {"name": "Pío Baroja y Nessi", "note": None, "nick": "x"},
+            rows[UNAMUNO]: {"name": "Miguel de Unamuno", "note": "", "nick": None},
+        },
+    )
+    version = await mapped(
+        client,
+        workspace.id,
+        {"field": "Name", "value": "{name}", "if_set": "replace"},
+        {"field": "Statement", "value": "{note}", "if_empty": "remove"},
+        {"field": "Nickname", "value": "{nick}", "if_empty": "remove"},
+    )
+    preview = (await preview_of(client, workspace.id, run_id, version)).json()
+    assert preview["rules"] == [
+        # Unamuno has no Name and no Statement: his record has nowhere to write them
+        {"field": "Name", "counts": {"replace": 1, "missing": 1}},
+        # the Statement's text is required: removing it is refused
+        {"field": "Statement", "counts": {"missing": 1, "refused": 1}},
+        {"field": "Nickname", "counts": {"write": 1, "remove": 1}},
+    ]
 
-    def preview_of(run_id: uuid.UUID, mapping: dict[str, Any]) -> Any:
-        return client.post(
-            f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki/preview", json=mapping
-        )
+    done = await write_back(client, state, workspace.id, run_id, version)
+    assert done["counts"] == {
+        "written": 1,
+        "replaced": 1,
+        "removed": 1,
+        "missing": 2,
+        "refused": 1,
+    }
+    _, name = wiki.find(BAROJA_NAME) or (0, {})
+    assert name["statements"]["Name"]["value"] == ["Pío Baroja y Nessi"]
+    _, unamuno = wiki.find(UNAMUNO) or (0, {})
+    assert "Nickname" not in unamuno["statements"]
+    removal = next(w for w in wiki.writes if w["statement"] is None)
+    assert (removal["subject"], removal["property"]) == (UNAMUNO, "Nickname")
+    lines = await report(client, workspace.id, done["report_file_id"])
+    refused = next(line for line in lines if line["outcome"] == "refused")
+    assert (refused["field"], refused["violations"]) == ("Statement", "required")
+    missing = next(line for line in lines if line["outcome"] == "missing")
+    assert missing["reason"] == "the record has no Name"
 
+
+async def test_what_a_mapping_keeps_replaces_or_refuses(
+    client: httpx.AsyncClient, state: AppState, wiki: FakeNeoWiki, workspace: Workspace
+) -> None:
+    wiki.schemas["Person"]["propertyDefinitions"]["Nickname"] = {"type": "text"}
+    await sign_up(client)
+    file = await import_persons(client, workspace.id)
+    rows = await subject_rows(client, workspace.id, file["id"])
     # the rule accepted nothing for Baroja; Unamuno already has another link in NeoWiki
     run_id = await finished_run(
         state,
@@ -588,24 +715,45 @@ async def test_a_write_back_leaves_what_it_should_not_write(
         file["id"],
         {rows[BAROJA]: {"qid": None, "why": "no candidate"}, rows[UNAMUNO]: {"qid": "Q1"}},
     )
-    preview = (await preview_of(run_id, EQUIVALENT)).json()
-    assert preview["counts"] == {"no_value": 1, "different": 1}
-    reasons = {e["subject"]: e["reason"] for e in preview["examples"]}
-    assert reasons[BAROJA] == "no single value in qid"
-    assert reasons[UNAMUNO] == "NeoWiki has http://www.wikidata.org/entity/Q185085"
 
+    async def outcomes(row: dict[str, Any]) -> dict[str, tuple[str, str]]:
+        version = await mapped(client, workspace.id, row)
+        found = (await preview_of(client, workspace.id, run_id, version)).json()
+        return {
+            c["title"]: (c["outcome"], c["reason"])
+            for example in found["examples"]
+            for c in example["changes"]
+        }
+
+    kept = await outcomes(EQUIVALENT)
+    assert kept["Pío Baroja"] == ("no_value", f"no value for {ENTITY}")
+    assert kept["Miguel de Unamuno"] == (
+        "different",
+        "NeoWiki has http://www.wikidata.org/entity/Q185085",
+    )
+    replaced = await outcomes({**EQUIVALENT, "if_set": "replace"})
+    assert replaced["Miguel de Unamuno"] == ("replace", "")
+    # Equivalent takes one value: adding to it keeps what it has
+    added = await outcomes({**EQUIVALENT, "if_set": "add"})
+    assert added["Miguel de Unamuno"][0] == "different"
+    assert added["Miguel de Unamuno"][1].startswith("Equivalent takes one value")
     # a QID alone is not a URL: refused by the Schema's rules
-    bare = await finished_run(state, workspace.id, file["id"], {rows[BAROJA]: {"qid": "Q1"}})
-    refused = (await preview_of(bare, {**EQUIVALENT, "template": "{value}"})).json()
-    assert refused["counts"] == {"refused": 1}  # the run has a result for Baroja only
-    why = {e["outcome"]: e["reason"] for e in refused["examples"]}
-    assert why["refused"] == "the Schema's rules: invalid-url"
-
-    # a template without {value}, and a column the run does not have
-    no_slot = await preview_of(bare, {**EQUIVALENT, "template": "http://example.org/"})
-    assert no_slot.status_code == 409 and "{value}" in no_slot.json()["detail"]
-    other = (await preview_of(bare, {**EQUIVALENT, "column": "qid_maybe"})).json()
-    assert other["counts"] == {"no_value": 1}
+    bare = await outcomes({"field": "Equivalent", "value": "{qid}", "if_set": "replace"})
+    assert bare["Miguel de Unamuno"] == ("refused", "the Schema's rules: invalid-url")
+    # a name that is neither an output column nor a field of the records
+    version = await mapped(client, workspace.id, {"field": "Equivalent", "value": "{qid_maybe}"})
+    unknown = await preview_of(client, workspace.id, run_id, version)
+    assert unknown.status_code == 409
+    assert unknown.json()["detail"].startswith("no output column or field named {qid_maybe}")
+    # the record's own fields fill a template too
+    own = await mapped(client, workspace.id, {"field": "Nickname", "value": "Don {Label}"})
+    found = (await preview_of(client, workspace.id, run_id, own)).json()
+    assert {c["title"]: c["outcome"] for e in found["examples"] for c in e["changes"]} == {
+        "Pío Baroja": "write",
+        "Miguel de Unamuno": "write",
+    }
+    afters = {c["after"][0] for e in found["examples"] for c in e["changes"]}
+    assert afters == {"Don Pío Baroja", "Don Miguel de Unamuno"}
 
 
 async def test_an_edit_in_between_is_a_conflict_and_the_dry_run_has_the_last_word(
@@ -633,49 +781,55 @@ async def test_an_edit_in_between_is_a_conflict_and_the_dry_run_has_the_last_wor
     await sign_up(client)
     file = await import_persons(client, workspace.id)
     rows = await subject_rows(client, workspace.id, file["id"])
+    version = await mapped(client, workspace.id, EQUIVALENT)
     run_id = await finished_run(state, workspace.id, file["id"], {rows[BAROJA]: {"qid": "Q220980"}})
     _, baroja = strict.find(BAROJA) or (0, {})
     baroja["statements"]["Equivalent"] = {
         "propertyType": "url",
         "value": ["https://example.org/someone"],
     }
-    done = await write_back(client, state, workspace.id, run_id, EQUIVALENT)
+    done = await write_back(client, state, workspace.id, run_id, version)
     assert done["counts"] == {"conflict": 1} and strict.writes == []
 
     del baroja["statements"]["Equivalent"]
     other = await finished_run(state, workspace.id, file["id"], {rows[BAROJA]: {"qid": "Q666"}})
-    done = await write_back(client, state, workspace.id, other, EQUIVALENT)
+    done = await write_back(client, state, workspace.id, other, version)
     assert done["counts"] == {"refused": 1} and strict.writes == []
     lines = await report(client, workspace.id, done["report_file_id"])
     refused = next(line for line in lines if line["outcome"] == "refused")
     assert refused["reason"] == "NeoWiki's dry run: unique"
 
 
-async def test_a_write_back_needs_a_run_over_a_neowiki_file(
+async def test_a_write_back_needs_a_run_over_trees_and_a_mapping_for_its_schema(
     client: httpx.AsyncClient, state: AppState, wiki: FakeNeoWiki, workspace: Workspace
 ) -> None:
     await sign_up(client)
     csv_id = await upload(client, workspace.id, "people.csv", b"name\nAna\n")
-    run_id = await finished_run(state, workspace.id, csv_id, {0: {}})
-    refused = await client.post(
-        f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki/preview", json=EQUIVALENT
-    )
+    csv_run = await finished_run(state, workspace.id, csv_id, {0: {}})
+    refused = await preview_of(client, workspace.id, csv_run)
     assert refused.status_code == 409 and "did not come from NeoWiki" in refused.json()["detail"]
     file = await import_persons(client, workspace.id)
-    run_id = await finished_run(state, workspace.id, file["id"], {0: {}})
-    unknown = await client.post(
-        f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki/preview",
-        json={**EQUIVALENT, "property": "Born"},
+    run_id = await finished_run(state, workspace.id, file["id"], {0: {"name": "x"}})
+    names = await save_mapping(client, workspace.id, {"field": "Name", "value": "x"}, schema="Name")
+    assert names.status_code == 201
+    other_schema = await preview_of(client, workspace.id, run_id)
+    assert other_schema.status_code == 409
+    assert other_schema.json()["detail"] == (
+        "Mapping version 1 is for Name; this run's records are Person"
     )
-    assert unknown.status_code == 409 and "no property 'Born'" in unknown.json()["detail"]
-    relation = await client.post(
-        f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki/writes",
-        json={**EQUIVALENT, "property": "Name"},
+    missing = await client.post(
+        f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki/writes", json={"mapping_version": 9}
     )
-    assert (
-        relation.status_code == 409
-        and "relation properties is not supported" in relation.json()["detail"]
-    )
+    assert missing.status_code == 409 and missing.json()["detail"] == "The mapping has no version 9"
+    # a file imported before records were trees
+    async with state.db.session_factory() as db:
+        stored = await db.get(File, uuid.UUID(file["id"]))
+        assert stored is not None
+        stored.meta = {**stored.meta, "neowiki": {**stored.meta["neowiki"], "records": None}}
+        await db.commit()
+    await mapped(client, workspace.id, EQUIVALENT)
+    flat = await preview_of(client, workspace.id, run_id)
+    assert flat.status_code == 409 and "import the records again" in flat.json()["detail"]
 
 
 async def test_write_backs_cut_off_by_a_restart_end_as_failed(
@@ -687,7 +841,10 @@ async def test_write_backs_cut_off_by_a_restart_end_as_failed(
     async with state.db.session_factory() as db:
         db.add(
             NeoWikiWriteback(
-                workspace_id=workspace.id, run_id=run_id, mapping=EQUIVALENT, status="running"
+                workspace_id=workspace.id,
+                run_id=run_id,
+                mapping={"version": 1, "schema_name": "Person", "rows": [EQUIVALENT]},
+                status="running",
             )
         )
         await db.commit()

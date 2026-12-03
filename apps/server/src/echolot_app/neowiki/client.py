@@ -229,6 +229,19 @@ class NeoWikiClient:
         )
         return _parse(WriteResult, data, "the answer to a write")
 
+    async def remove_statement(
+        self, subject_id: str, property_name: str, *, comment: str
+    ) -> WriteResult:
+        """Removes one Statement, leaving the Subject's label and other Statements as they are."""
+        if self._csrf is None:
+            raise NeoWikiAuthError("Sign in to NeoWiki before writing to it")
+        data = await self._rest(
+            "DELETE",
+            f"/subject/{_seg(subject_id)}/statements/{_seg(property_name)}",
+            json={"comment": comment},
+        )
+        return _parse(WriteResult, data, "the answer to removing a Statement")
+
     # -- transport ----------------------------------------------------------------------------
 
     async def _rest(

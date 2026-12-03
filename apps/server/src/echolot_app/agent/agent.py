@@ -21,7 +21,8 @@ from echolot_app.agent.tools.scripts import scripts_toolset
 from echolot_app.agent.tools.services import services_toolset
 from echolot_app.agent.tools.task import task_toolset
 from echolot_app.db import File, FileKind, NeoWikiAccount, Workspace
-from echolot_app.neowiki.shape import follow_text, writable_text
+from echolot_app.neowiki.mapping import get_mapping
+from echolot_app.neowiki.shape import follow_text
 from echolot_app.runs.poller import duration
 from echolot_app.scripts import latest_script
 from echolot_app.service_keys import SERVICE_KEYS, key_status
@@ -49,6 +50,7 @@ async def workspace_block(deps: AgentDeps) -> str:
     async with deps.session() as db:
         workspace = await db.get(Workspace, deps.workspace.id)
         script = await latest_script(db, deps.workspace.id)
+        mapping = await get_mapping(db, deps.workspace.id)
         has_key = await key_status(db, workspace.owner_id if workspace else None)
         neowiki_account = (
             await db.scalar(
@@ -79,14 +81,23 @@ async def workspace_block(deps: AgentDeps) -> str:
                 detail += f", from NeoWiki's Schema {origin.get('schema')}"
             lines.append(f"  - {f.name} ({detail}), file_id {f.id}")
             if origin:
+                trees = "" if origin.get("records") == "tree" else " (flat: import it again)"
                 lines.append(
-                    "    NeoWiki: the write-back can set "
-                    + writable_text(origin.get("schema_definition") or {})
-                    + "; linked records read in full: "
+                    f"    NeoWiki records as trees{trees}; linked records read in full: "
                     + follow_text(origin.get("follow"))
                 )
     else:
         lines.append("- No input files yet.")
+    if deps.settings.neowiki_url:
+        if mapping is None:
+            lines.append("- NeoWiki mapping (where a write-back puts values): none yet")
+        else:
+            by = "you" if mapping.author == "agent" else "the user"
+            fields = ", ".join(str(r.get("field")) for r in mapping.rows)
+            lines.append(
+                f"- NeoWiki mapping: version {mapping.version} for {mapping.schema_name}, by {by}; "
+                f"fields: {fields}"
+            )
     if script is None:
         lines.append("- Script: none yet")
     else:

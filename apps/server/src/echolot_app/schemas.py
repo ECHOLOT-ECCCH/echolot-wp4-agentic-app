@@ -340,13 +340,11 @@ class NeoWikiStatusOut(BaseModel):
 
 class NeoWikiSchemaOut(BaseModel):
     """A Schema's whole shape (``neowiki.shape``): its properties with the column each gives,
-    its parts with their fields, its links and what reading the linked records adds, and what
-    the write-back can set."""
+    its parts with their fields, its links and what reading the linked records adds."""
 
     schema_name: str
     description: str | None
     dependent: bool
-    write_back_can_set: list[str]
     properties: list[dict[str, Any]]
     links: dict[str, list[str]]
     linked_records: dict[str, list[str]]
@@ -362,30 +360,69 @@ class NeoWikiImportIn(BaseModel):
     )
 
 
-class NeoWikiRowPlanOut(BaseModel):
-    """One result row in a write-back: what it would do (preview) or did (report)."""
+class NeoWikiMappingOut(ApiModel):
+    """A version of the workspace's mapping (docs/PLAN.md M7.11)."""
+
+    id: uuid.UUID
+    version: int
+    schema_name: str
+    rows: list[dict[str, Any]]
+    note: str | None
+    author: str
+    created_at: datetime
+
+
+class NeoWikiWriteBackIn(BaseModel):
+    """Which version of the mapping a write-back follows; the latest without one."""
+
+    mapping_version: int | None = Field(default=None, ge=1)
+
+
+class NeoWikiChangeOut(BaseModel):
+    """One field of one record in a write-back: what it would do (preview) or did."""
 
     row: int
-    subject: str | None
-    page_id: int | None
+    rule: int
+    field: str
     title: str | None
-    value: str | None
-    imported: Any
+    record_url: str | None
+    page_id: int | None
+    subject: str | None
+    schema_name: str | None
+    property: str | None
+    before: list[str]
+    after: list[str]
     outcome: str
     reason: str
-    violations: list[dict[str, Any]]
-    record_url: str | None = None
+    violations: list[str]
     diff_url: str | None
+
+
+class NeoWikiExampleOut(BaseModel):
+    """A record in a preview: its changes, and the record as a tree to mark them on."""
+
+    row: int
+    title: str | None
+    record_url: str | None
+    changes: list[NeoWikiChangeOut]
+    record: dict[str, Any]
+
+
+class NeoWikiRuleCountsOut(BaseModel):
+    field: str
+    counts: dict[str, int]
 
 
 class NeoWikiPreviewOut(BaseModel):
     wiki: str | None
-    schema_name: str | None
-    property: str
-    property_type: str
-    total: int
+    schema_name: str
+    mapping_version: int
+    rows: list[dict[str, Any]]
+    records: int
+    changes: int
     counts: dict[str, int]
-    examples: list[NeoWikiRowPlanOut]
+    rules: list[NeoWikiRuleCountsOut]
+    examples: list[NeoWikiExampleOut]
 
 
 class NeoWikiWritebackOut(ApiModel):

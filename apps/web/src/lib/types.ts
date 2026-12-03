@@ -67,7 +67,7 @@ export interface Conversation {
   updated_at: string
 }
 
-export type UiActionType = 'open_file' | 'open_task' | 'open_script' | 'open_run'
+export type UiActionType = 'open_file' | 'open_task' | 'open_script' | 'open_run' | 'open_mapping'
 
 export interface UiAction {
   type: UiActionType
@@ -75,6 +75,7 @@ export interface UiAction {
   script_version?: number
   run_id?: string
   row?: number
+  mapping_version?: number
 }
 
 export interface ToolResultPayload {
@@ -299,15 +300,22 @@ export interface NeoWikiOrigin {
   check?: { records_wanting: number; violations: NeoWikiViolationCount[] }
 }
 
+/** What a change to one field would do (a preview), or did (a write-back), in this order. */
 export type NeoWikiOutcome =
   | 'write'
+  | 'replace'
+  | 'add'
+  | 'remove'
   | 'written'
+  | 'replaced'
+  | 'added'
+  | 'removed'
   | 'same'
   | 'different'
-  | 'conflict'
-  | 'refused'
   | 'no_value'
   | 'missing'
+  | 'conflict'
+  | 'refused'
   | 'failed'
 
 /** An import from NeoWiki; without ``follow`` it reads every link one step away. */
@@ -317,38 +325,89 @@ export interface NeoWikiImportRequest {
   follow?: string[]
 }
 
-/** Which property gets which value: an output column of the run, put into a template. */
-export interface NeoWikiMapping {
-  property: string
-  column: string
-  template: string
-  replace: boolean
+/** One property in a Schema's shape (`GET /api/neowiki/schemas/{name}`). */
+export interface NeoWikiShapeProperty {
+  name: string
+  type: string
+  /** The path an import gives it, where that differs from its name. */
+  column?: string
+  required?: boolean
+  multiple?: boolean
+  description?: string
+  part_of_the_record?: string[]
+  fields?: NeoWikiShapeProperty[]
+  links_to?: string[]
 }
 
-/** One result row in a write-back: what it would do (preview) or did (report). */
-export interface NeoWikiRowPlan {
+/** A Schema's whole shape: its properties, its parts with their fields, its links. */
+export interface NeoWikiSchemaShape {
+  schema_name: string
+  description: string | null
+  dependent: boolean
+  properties: NeoWikiShapeProperty[]
+  links: Record<string, string[]>
+  linked_records: Record<string, string[]>
+}
+
+/** One row of the mapping (docs/PLAN.md M7.11): a field of the record, by its path, and where
+ *  its value comes from. */
+export interface MappingRow {
+  field: string
+  /** A template over the run's output columns and the record's fields, or fixed text. */
+  value: string
+  if_set: 'keep' | 'replace' | 'add'
+  if_empty: 'skip' | 'remove'
+}
+
+/** A version of the workspace's mapping: where a write-back puts values in NeoWiki. */
+export interface NeoWikiMapping {
+  id: string
+  version: number
+  schema_name: string
+  rows: MappingRow[]
+  note: string | null
+  author: 'agent' | 'user'
+  created_at: string
+}
+
+/** One field of one record in a write-back: what it would do (preview) or did (report). */
+export interface NeoWikiChange {
   row: number
-  subject: string | null
-  page_id: number | null
+  rule: number
+  field: string
   title: string | null
-  value: string | null
-  imported: unknown
+  record_url: string | null
+  page_id: number | null
+  subject: string | null
+  schema_name: string | null
+  property: string | null
+  before: string[]
+  after: string[]
   outcome: string
   reason: string
-  violations: Record<string, unknown>[]
-  /** the record's Special:Subject page in NeoWiki */
-  record_url?: string | null
+  violations: string[]
   diff_url: string | null
+}
+
+/** A record in a preview: its changes, and the record as a tree to show them on. */
+export interface NeoWikiExample {
+  row: number
+  title: string | null
+  record_url: string | null
+  changes: NeoWikiChange[]
+  record: Record<string, unknown>
 }
 
 export interface NeoWikiPreview {
   wiki: string | null
-  schema_name: string | null
-  property: string
-  property_type: string
-  total: number
+  schema_name: string
+  mapping_version: number
+  rows: MappingRow[]
+  records: number
+  changes: number
   counts: Record<string, number>
-  examples: NeoWikiRowPlan[]
+  rules: { field: string; counts: Record<string, number> }[]
+  examples: NeoWikiExample[]
 }
 
 export interface NeoWikiWriteback {
@@ -358,7 +417,8 @@ export interface NeoWikiWriteback {
   total: number
   done: number
   counts: Record<string, number>
-  mapping: NeoWikiMapping
+  /** The version of the mapping it followed, as it was. */
+  mapping: { version: number; schema_name: string; rows: MappingRow[] }
   report_file_id: string | null
   error: string | null
   created_at: string

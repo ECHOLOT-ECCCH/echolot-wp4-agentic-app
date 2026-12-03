@@ -158,12 +158,7 @@ export function RunView({
         {data.error && <p className="text-destructive">{data.error}</p>}
       </div>
       {neowiki && data.result_file_id && (
-        <NeoWikiWriteBack
-          workspaceId={workspaceId}
-          run={data}
-          origin={neowiki}
-          outputColumns={rows.data?.output_columns ?? []}
-        />
+        <NeoWikiWriteBack workspaceId={workspaceId} run={data} origin={neowiki} />
       )}
       {data.result_file_id ? (
         <>

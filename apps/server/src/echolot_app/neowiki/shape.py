@@ -11,8 +11,8 @@ where that differs from its name:
 Each Schema a link points to is listed once, with its own fields: what reading such a record in
 full adds, under the link's column ("Gender" adds "Gender · URL").
 
-It also says which properties the write-back can set: the record's own values, of the types in
-``WRITABLE_TYPES``.
+A write-back's mapping (``mapping.py``) can write any of these fields: the record's own values,
+its parts and its links (docs/PLAN.md M7.11 to M7.13).
 """
 
 from __future__ import annotations
@@ -25,8 +25,6 @@ from echolot_app.neowiki.client import NeoWikiClient, NeoWikiNotFound
 from echolot_app.neowiki.models import PropertyDefinition, Schema
 from echolot_app.neowiki.records import ALL, MAX_DEPTH, PATH
 
-# the property types a write-back sets (docs/PLAN.md M7.5): a record's own values only
-WRITABLE_TYPES = frozenset({"url", "text", "select", "date", "number"})
 DESCRIPTION_CHARS = 160
 # how many Schemas are read at once
 CONCURRENCY = 8
@@ -34,6 +32,12 @@ CONCURRENCY = 8
 
 async def schema_shape(client: NeoWikiClient, name: str) -> dict[str, Any]:
     """Reads the Schema and the Schemas its parts and links point to, and gives its shape."""
+    return shape(name, await read_schemas(client, name))
+
+
+async def read_schemas(client: NeoWikiClient, name: str) -> dict[str, Schema]:
+    """The Schema, the Schemas of its parts (and their parts), and those its links point to;
+    one the wiki does not have is left out. The Schema itself must exist."""
     schemas: dict[str, Schema | None] = {name: await client.schema(name)}
     explored: set[str] = set()
     frontier = [name]
@@ -48,7 +52,7 @@ async def schema_shape(client: NeoWikiClient, name: str) -> dict[str, Any]:
         )
         if not frontier:
             break
-    return shape(name, {k: v for k, v in schemas.items() if v is not None})
+    return {k: v for k, v in schemas.items() if v is not None}
 
 
 def shape(name: str, schemas: dict[str, Schema]) -> dict[str, Any]:
@@ -61,7 +65,6 @@ def shape(name: str, schemas: dict[str, Schema]) -> dict[str, Any]:
         "schema": name,
         "description": schema.description,
         "dependent": schema.subjects_are_dependent,
-        "write_back_can_set": writable(schema),
         "properties": properties,
         # every link's column, what an import's ``follow`` names, and the Schemas it points to
         "links": links,
@@ -87,21 +90,6 @@ def fitted(found: dict[str, Any], limit: int) -> dict[str, Any]:
 
 def _without_description(entry: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in entry.items() if k != "description"}
-
-
-def writable(schema: Schema) -> list[str]:
-    """The properties a write-back can set: the record's own values of a type it writes."""
-    return [p for p, d in schema.property_definitions.items() if d.type in WRITABLE_TYPES]
-
-
-def writable_text(schema_definition: dict[str, Any]) -> str:
-    """For the workspace block: what the write-back can set in a file's Schema, with types."""
-    try:
-        schema = Schema.model_validate(schema_definition)
-    except ValueError:
-        return "nothing known"
-    found = [f"{p} ({schema.property_definitions[p].type})" for p in writable(schema)]
-    return ", ".join(found) or "nothing in this Schema"
 
 
 def follow_text(paths: list[str] | None) -> str:
@@ -141,8 +129,6 @@ def _entries(
             entry["options"] = [o.id for o in d.options]
         if top and d.description:
             entry["description"] = d.description[:DESCRIPTION_CHARS]
-        if top and d.type in WRITABLE_TYPES:
-            entry["write_back"] = True
         if d.type == "relation":
             parts = [t for t in d.target_schemas if _is_part(schemas.get(t))]
             links = [t for t in d.target_schemas if t not in parts]

@@ -3,15 +3,13 @@ import { describe, expect, it } from 'vitest'
 import {
   botPasswordsUrl,
   countsText,
-  defaultColumn,
-  defaultProperty,
-  defaultTemplate,
   ENTITY_TEMPLATE,
+  mappableFields,
+  pendingCount,
   violationText,
-  writableProperties,
   writeQuestion,
 } from '@/lib/neowiki'
-import type { NeoWikiOrigin } from '@/lib/types'
+import type { NeoWikiOrigin, NeoWikiSchemaShape } from '@/lib/types'
 
 const origin: NeoWikiOrigin = {
   wiki: 'https://wiki.example.org',
@@ -20,52 +18,64 @@ const origin: NeoWikiOrigin = {
   imported_at: '2026-12-03T10:00:00+00:00',
   count: 20,
   complete: true,
-  schema_definition: {
-    propertyDefinitions: {
-      Name: { type: 'relation' },
-      Note: { type: 'text' },
-      Equivalent: { type: 'url', required: { value: true, severity: 'warning' } },
-      Born: { type: 'date' },
+}
+
+const person: NeoWikiSchemaShape = {
+  schema_name: 'Person',
+  description: null,
+  dependent: false,
+  properties: [
+    {
+      name: 'Name',
+      type: 'relation',
+      part_of_the_record: ['Name'],
+      fields: [{ name: 'Name', type: 'text', required: true }],
     },
-  },
+    { name: 'Equivalent', type: 'url', required: true },
+    {
+      name: 'Birth',
+      type: 'relation',
+      part_of_the_record: ['Birth'],
+      fields: [
+        { name: 'Date', type: 'date', column: 'Birth · Date' },
+        {
+          name: 'Location of Birth',
+          type: 'relation',
+          column: 'Birth · Location of Birth',
+          links_to: ['Place'],
+        },
+      ],
+    },
+    { name: 'Gender', type: 'relation', links_to: ['Gender Types'] },
+  ],
+  links: { Gender: ['Gender Types'], 'Birth · Location of Birth': ['Place'] },
+  linked_records: {},
 }
 
 describe('neowiki helpers', () => {
-  it('offers the properties a write-back can set, the first url one first', () => {
-    const properties = writableProperties(origin)
-    expect(properties.map((p) => p.name)).toEqual(['Note', 'Equivalent', 'Born'])
-    expect(defaultProperty(properties)).toBe('Equivalent')
-    expect(defaultProperty([{ name: 'Note', type: 'text' }])).toBe('Note')
-    expect(defaultProperty([])).toBe('')
+  it('offers the record’s own values and its parts’ fields to a mapping, by path', () => {
+    expect(mappableFields(person).map((f) => f.path)).toEqual([
+      'Name',
+      'Equivalent',
+      'Birth · Date',
+    ])
   })
 
-  it('takes the values from the first column of QIDs, else the first column', () => {
-    expect(defaultColumn(['verdict', 'top_qid', 'qid2'])).toBe('top_qid')
-    expect(defaultColumn(['name', 'Wikidata_QID'])).toBe('Wikidata_QID')
-    expect(defaultColumn(['verdict', 'score'])).toBe('verdict')
-    expect(defaultColumn([])).toBe('')
-  })
-
-  it('puts a QID into a url property as a Wikidata URI, anything else as it is', () => {
-    expect(ENTITY_TEMPLATE).toBe('http://www.wikidata.org/entity/{value}')
-    expect(defaultTemplate('top_qid', 'url')).toBe(ENTITY_TEMPLATE)
-    expect(defaultTemplate('top_qid', 'text')).toBe('{value}')
-    expect(defaultTemplate('verdict', 'url')).toBe('{value}')
-  })
-
-  it('names the outcomes in a fixed order', () => {
-    expect(countsText({ no_value: 5, same: 3, write: 12 })).toBe(
-      '12 to write · 3 already so · 5 no value',
+  it('names the outcomes in a fixed order, and counts what would be written', () => {
+    expect(countsText({ no_value: 5, same: 3, write: 12, remove: 1 })).toBe(
+      '12 to write · 1 to remove · 3 already so · 5 no value',
     )
     expect(
       countsText({ missing: 1, conflict: 2, different: 1, refused: 0, written: 4, failed: 1 }),
     ).toBe(
-      '4 written · 1 holds another value · 2 changed since the import · 1 no NeoWiki record · 1 failed',
+      '4 written · 1 holding another value, kept · 1 not in the record · 2 changed since the import · 1 failed',
     )
     expect(countsText({})).toBe('')
+    expect(pendingCount({ write: 2, replace: 1, add: 1, remove: 1, same: 9 })).toBe(5)
   })
 
   it('links to the bot passwords page and words the check and the question', () => {
+    expect(ENTITY_TEMPLATE).toBe('http://www.wikidata.org/entity/{qid}')
     expect(botPasswordsUrl('https://wiki.example.org/')).toBe(
       'https://wiki.example.org/index.php/Special:BotPasswords',
     )
@@ -76,15 +86,19 @@ describe('neowiki helpers', () => {
       {
         wiki: 'https://wiki.example.org',
         schema_name: 'Person',
-        property: 'Equivalent',
-        property_type: 'url',
-        total: 20,
-        counts: { write: 12 },
+        mapping_version: 3,
+        rows: [],
+        records: 20,
+        changes: 20,
+        counts: { write: 12, same: 8 },
+        rules: [],
         examples: [],
       },
       origin,
     )
-    expect(question).toContain('Write 12 values to NeoWiki at https://wiki.example.org')
-    expect(question).toContain('Schema Person, property Equivalent?')
+    expect(question).toBe(
+      'Write to NeoWiki at https://wiki.example.org by mapping version 3: 12 to write · 8 already ' +
+        'so? Each change is an edit under your NeoWiki account.',
+    )
   })
 })

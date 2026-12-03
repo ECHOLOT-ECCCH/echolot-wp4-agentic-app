@@ -15,8 +15,10 @@ import type {
   ModelListing,
   NeoWikiAccount,
   NeoWikiImportRequest,
+  MappingRow,
   NeoWikiMapping,
   NeoWikiPreview,
+  NeoWikiSchemaShape,
   NeoWikiStatus,
   NeoWikiWriteback,
   ProbeResult,
@@ -66,8 +68,12 @@ export const keys = {
     ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes'] as const,
   neowikiWrite: (workspaceId: string, runId: string, writeId: string) =>
     ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes', writeId] as const,
-  neowikiPreview: (workspaceId: string, runId: string, mapping: Record<string, unknown>) =>
-    ['workspaces', workspaceId, 'runs', runId, 'neowiki-preview', mapping] as const,
+  neowikiPreview: (workspaceId: string, runId: string, version: number | null) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-preview', version] as const,
+  neowikiSchema: (name: string) => ['neowiki', 'schemas', name] as const,
+  mappings: (workspaceId: string) => ['workspaces', workspaceId, 'mappings'] as const,
+  mapping: (workspaceId: string, version: number) =>
+    ['workspaces', workspaceId, 'mappings', version] as const,
 }
 
 const base = (workspaceId: string) => `/api/workspaces/${workspaceId}`
@@ -331,6 +337,8 @@ export function refreshAfterAction(
     void queryClient.invalidateQueries({ queryKey: keys.scripts(workspaceId), exact: true })
   } else if (action.type === 'open_run') {
     void queryClient.invalidateQueries({ queryKey: keys.runs(workspaceId) })
+  } else if (action.type === 'open_mapping') {
+    void queryClient.invalidateQueries({ queryKey: keys.mappings(workspaceId), exact: true })
   }
 }
 
@@ -340,6 +348,7 @@ export function refreshAfterTurn(queryClient: QueryClient, workspaceId: string) 
   void queryClient.invalidateQueries({ queryKey: keys.task(workspaceId) })
   void queryClient.invalidateQueries({ queryKey: keys.scripts(workspaceId), exact: true })
   void queryClient.invalidateQueries({ queryKey: keys.runs(workspaceId), exact: true })
+  void queryClient.invalidateQueries({ queryKey: keys.mappings(workspaceId), exact: true })
 }
 
 // --- accounts (docs/PLAN.md 7.11) --------------------------------------------------------------
@@ -616,42 +625,69 @@ export function useImportFromNeoWiki(workspaceId: string) {
   })
 }
 
-/** What a write-back would do, as of the import: nothing is written. */
+/** A Schema's whole shape: its fields by path, its parts and links (for the mapping's editor). */
+export function useNeoWikiSchema(name: string | null) {
+  return useQuery({
+    queryKey: keys.neowikiSchema(name ?? ''),
+    queryFn: () =>
+      api<NeoWikiSchemaShape>(`/api/neowiki/schemas/${encodeURIComponent(name ?? '')}`),
+    enabled: Boolean(name),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+}
+
+/** The mapping's versions, newest first (docs/PLAN.md M7.11). */
+export function useMappings(workspaceId: string) {
+  return useQuery({
+    queryKey: keys.mappings(workspaceId),
+    queryFn: () => api<NeoWikiMapping[]>(`${base(workspaceId)}/neowiki/mappings`),
+  })
+}
+
+/** A new version of the mapping, checked against the Schema in NeoWiki. */
+export function useSaveMapping(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { schema_name: string; rows: MappingRow[]; note?: string }) =>
+      api<NeoWikiMapping>(`${base(workspaceId)}/neowiki/mappings`, { method: 'POST', json: body }),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: keys.mappings(workspaceId), exact: true }),
+  })
+}
+
+/** What a write-back by a version of the mapping (the latest without one) would do, as of the
+ *  import: nothing is written. */
 export function useNeoWikiPreview(workspaceId: string, runId: string) {
   return useMutation({
-    mutationFn: (mapping: NeoWikiMapping) =>
+    mutationFn: (version: number | null) =>
       api<NeoWikiPreview>(`${base(workspaceId)}/runs/${runId}/neowiki/preview`, {
         method: 'POST',
-        json: mapping,
+        json: { mapping_version: version },
       }),
   })
 }
 
-/** The same preview for a write-back the agent asks to make, on its approval card. The mapping
- *  goes as the agent gave it, so the server checks it as the tool would. */
-export function useNeoWikiPreviewOf(
-  workspaceId: string,
-  runId: string,
-  mapping: Record<string, unknown>,
-) {
+/** The same preview for a write-back the agent asks to make, on its approval card. */
+export function useNeoWikiPreviewOf(workspaceId: string, runId: string, version: number | null) {
   return useQuery({
-    queryKey: keys.neowikiPreview(workspaceId, runId, mapping),
+    queryKey: keys.neowikiPreview(workspaceId, runId, version),
     queryFn: () =>
       api<NeoWikiPreview>(`${base(workspaceId)}/runs/${runId}/neowiki/preview`, {
         method: 'POST',
-        json: mapping,
+        json: { mapping_version: version },
       }),
-    retry: false, // a refusal is an answer: not a NeoWiki run, no such property, a bad template
+    retry: false, // a refusal is an answer: not a NeoWiki run, no mapping, a field it lacks
   })
 }
 
 export function useStartNeoWikiWrite(workspaceId: string, runId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (mapping: NeoWikiMapping) =>
+    mutationFn: (version: number | null) =>
       api<NeoWikiWriteback>(`${base(workspaceId)}/runs/${runId}/neowiki/writes`, {
         method: 'POST',
-        json: mapping,
+        json: { mapping_version: version },
       }),
     onSuccess: (write) => {
       queryClient.setQueryData(keys.neowikiWrite(workspaceId, runId, write.id), write)

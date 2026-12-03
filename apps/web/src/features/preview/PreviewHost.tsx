@@ -3,6 +3,7 @@ import { DownloadIcon, FileSearchIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { MappingView } from '@/features/mapping/MappingView'
 import { NeoWikiBanner } from '@/features/preview/NeoWikiBanner'
 import { RecordBrowser } from '@/features/preview/RecordBrowser'
 import { Pager, RecordsTable } from '@/features/preview/RecordsTable'
@@ -36,6 +37,15 @@ export function PreviewHost({ workspaceId }: { workspaceId: string }) {
   }
   if (target.kind === 'script') {
     return <ScriptView workspaceId={workspaceId} version={target.version} />
+  }
+  if (target.kind === 'mapping') {
+    return (
+      <MappingView
+        key={target.version ?? 'latest'}
+        workspaceId={workspaceId}
+        version={target.version}
+      />
+    )
   }
   if (target.kind === 'run') {
     return (

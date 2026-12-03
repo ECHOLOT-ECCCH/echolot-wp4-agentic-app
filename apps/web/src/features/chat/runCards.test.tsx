@@ -102,71 +102,75 @@ describe('NeoWikiWriteBackArgs', () => {
   const WIKI = 'https://wiki.example.org'
   const RUN = '6f1c9a52-0d7e-4b8a-9a43-2f9a7c1e5b10'
   const PREVIEW = `/api/workspaces/w1/runs/${RUN}/neowiki/preview`
-  const args = {
-    run_id: RUN,
-    property: 'Equivalent',
-    column: 'top_qid',
-    purpose: 'Add the Wikidata links you chose',
-    template: 'http://www.wikidata.org/entity/{value}',
-  }
+  const ENTITY = 'http://www.wikidata.org/entity/{qid}'
+  const ROW = { field: 'Equivalent', value: ENTITY, if_set: 'keep', if_empty: 'skip' }
+  const args = { run_id: RUN, purpose: 'Add the Wikidata links you chose', mapping_version: 3 }
   const example = (row: number, outcome: string, reason = '') => ({
     row,
-    subject: `s${row}`,
-    page_id: row,
     title: `Person ${row}`,
-    value: `http://www.wikidata.org/entity/Q${row + 1}`,
-    imported: null,
-    outcome,
-    reason,
-    violations: [],
-    diff_url: null,
+    record_url: null,
+    changes: [
+      {
+        row,
+        rule: 0,
+        field: 'Equivalent',
+        title: `Person ${row}`,
+        record_url: null,
+        page_id: row,
+        subject: `s${row}`,
+        schema_name: 'Person',
+        property: 'Equivalent',
+        before: [],
+        after: [`http://www.wikidata.org/entity/Q${row + 1}`],
+        outcome,
+        reason,
+        violations: [],
+        diff_url: null,
+      },
+    ],
+    record: { Label: `Person ${row}`, _neowiki: { subject: `s${row}` } },
   })
   const preview = {
     wiki: WIKI,
     schema_name: 'Person',
-    property: 'Equivalent',
-    property_type: 'url',
-    total: 7,
+    mapping_version: 3,
+    rows: [ROW],
+    records: 7,
+    changes: 7,
     counts: { write: 5, same: 2 },
+    rules: [{ field: 'Equivalent', counts: { write: 5, same: 2 } }],
     examples: [
       ...[0, 1, 2, 3, 4].map((row) => example(row, 'write')),
-      example(5, 'same', 'NeoWiki already has this value'),
+      example(5, 'same', 'NeoWiki has this value'),
     ],
   }
   const status = { path: '/api/neowiki', body: { enabled: true, url: WIKI, account: null } }
 
-  it('shows what the write would do while it waits for the decision', async () => {
+  it('shows the mapping and what the write would do while it waits for the decision', async () => {
     const { calls } = mockApi([{ method: 'POST', path: PREVIEW, body: preview }, status])
     renderWithProviders(
       <NeoWikiWriteBackArgs workspaceId="w1" argsText={JSON.stringify(args)} awaitingDecision />,
     )
     expect(screen.getByText('Add the Wikidata links you chose')).toBeInTheDocument()
     expect(
-      await screen.findByText(/Writes Equivalent to NeoWiki at https:\/\/wiki\.example\.org/),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/The value from column top_qid, as/)).toHaveTextContent(
-      'The value from column top_qid, as http://www.wikidata.org/entity/{value}.',
-    )
+      await screen.findByText(
+        /Writes to NeoWiki at https:\/\/wiki\.example\.org by mapping version 3/,
+      ),
+    ).toHaveTextContent('Allowing it approves the mapping.')
 
     const shown = await screen.findByTestId('neowiki-write-back-preview')
-    expect(shown).toHaveTextContent(
-      'Schema Person, property Equivalent (url): 7 records: 5 to write · 2 already so.',
+    expect(shown).toHaveTextContent('Mapping version 3 for Person:')
+    const [header, row] = within(shown).getAllByRole('row')
+    expect(header).toHaveTextContent('In NeoWiki')
+    expect(row).toHaveTextContent(`Equivalent${ENTITY}keep what NeoWiki hasleave the field alone`)
+    expect(within(shown).getByTestId('neowiki-preview')).toHaveTextContent(
+      '7 records, 7 changes: 5 to write · 2 already so',
     )
-    const rows = within(shown).getAllByRole('row')
-    expect(rows).toHaveLength(6) // the header and five examples
-    expect(rows[1]).toHaveTextContent('Person 0')
-    expect(rows[1]).toHaveTextContent('to write')
-    expect(within(rows[1]!).getByRole('link')).toHaveAttribute(
-      'href',
-      'http://www.wikidata.org/entity/Q1',
-    )
+    // three example records on the card
+    expect(within(shown).getAllByTestId('neowiki-example')).toHaveLength(3)
     expect(screen.queryByText('Person 5')).not.toBeInTheDocument()
-    // the tool's arguments as the agent gave them; run_id goes in the path
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
-      property: 'Equivalent',
-      column: 'top_qid',
-      template: 'http://www.wikidata.org/entity/{value}',
-    })
+    // the version the agent named; run_id goes in the path
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ mapping_version: 3 })
   })
 
   it("shows the server's reason when there is no preview", async () => {
@@ -182,7 +186,7 @@ describe('NeoWikiWriteBackArgs', () => {
     renderWithProviders(
       <NeoWikiWriteBackArgs
         workspaceId="w1"
-        argsText={JSON.stringify({ ...args, column: 'qid', replace: true })}
+        argsText={JSON.stringify({ run_id: RUN, purpose: 'x' })}
         awaitingDecision
       />,
     )
@@ -190,9 +194,7 @@ describe('NeoWikiWriteBackArgs', () => {
       await screen.findByText("No preview: This run's input did not come from NeoWiki"),
     ).toBeInTheDocument()
     expect(screen.getByText(/You can still decide/)).toBeInTheDocument()
-    expect(screen.getByText(/The value from column qid, as/)).toHaveTextContent(
-      'It replaces values NeoWiki already has.',
-    )
+    expect(screen.getByText(/the latest version of the mapping/)).toBeInTheDocument()
   })
 
   it('asks for no preview once the user has decided', async () => {

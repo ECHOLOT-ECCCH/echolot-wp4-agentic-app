@@ -205,16 +205,26 @@ test('the NeoWiki round trip: bot password, import, run, write back', async ({ p
   await page.getByRole('button', { name: 'Run 20' }).click()
   await expect(page.getByTestId('run-status').first()).toHaveText('done', { timeout: 60_000 })
 
+  // the mapping: the script's accepted QID goes into Equivalent as a Wikidata URI
+  await page.getByRole('button', { name: /^Mapping/ }).click()
+  await page.getByRole('button', { name: 'Start a mapping' }).click()
+  await page.getByLabel('Row 1: field').selectOption('Equivalent')
+  await page.getByLabel('Row 1: value').fill('http://www.wikidata.org/entity/{qid}')
+  await page.getByRole('button', { name: 'Save as new version' }).click()
+  await expect(page.getByTestId('mapping-view')).toContainText('Equivalent')
+  // back to the run, from the list of runs
+  await page
+    .getByRole('button', { name: /^done v1 · / })
+    .first()
+    .click()
+
   await page.getByRole('button', { name: 'Write back to NeoWiki' }).click()
-  await expect(page.getByLabel('Property')).toHaveValue('Equivalent')
-  // the script's accepted QIDs: a qid column gives the Wikidata URI as the default template
-  await page.getByLabel('Value from').selectOption('qid')
-  await expect(page.getByLabel('Template')).toHaveValue('http://www.wikidata.org/entity/{value}')
+  await expect(page.getByLabel('Mapping', { exact: true })).toHaveValue('1')
   await page.getByRole('button', { name: 'Preview' }).click()
   // Unamuno has his link already; Baroja gets his
   await expect(page.getByTestId('neowiki-preview')).toContainText('1 to write · 1 already so')
   page.once('dialog', (dialog) => void dialog.accept())
-  await page.getByRole('button', { name: 'Write 1 value to NeoWiki' }).click()
+  await page.getByRole('button', { name: 'Write 1 change to NeoWiki' }).click()
   await expect(page.getByTestId('neowiki-write').first()).toContainText(
     '1 written · 1 already so',
     {

@@ -292,9 +292,25 @@ class Run(IdMixin, CreatedAtMixin, Base):
     keys_sent_at: Mapped[datetime | None] = mapped_column()  # the runner fetches them once (7.3)
 
 
+class NeoWikiMapping(IdMixin, CreatedAtMixin, Base):
+    """Where a write-back puts values in NeoWiki (docs/PLAN.md M7.11): one version of the
+    workspace's mapping, one row per field of the record (``neowiki.mapping.MappingRow``)."""
+
+    __tablename__ = "neowiki_mappings"
+    __table_args__ = (UniqueConstraint("workspace_id", "version"),)
+
+    workspace_id: Mapped[uuid.UUID] = _fk("workspaces.id")
+    version: Mapped[int] = mapped_column(Integer)
+    schema_name: Mapped[str] = mapped_column(String(255))
+    rows: Mapped[list[Any]] = mapped_column(default=list)
+    note: Mapped[str | None] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(16))
+
+
 class NeoWikiWriteback(IdMixin, CreatedAtMixin, Base):
-    """A run's values written to NeoWiki (docs/PLAN.md M7.5), one Statement per Subject, under
-    the account of the user who started it. ``counts`` holds the rows per outcome."""
+    """A run's values written to NeoWiki (docs/PLAN.md M7.5, M7.11) by a version of the
+    mapping, one Statement per write, under the account of the user who started it. ``mapping``
+    is that version as it was used; ``counts`` holds the changes per outcome."""
 
     __tablename__ = "neowiki_writebacks"
 

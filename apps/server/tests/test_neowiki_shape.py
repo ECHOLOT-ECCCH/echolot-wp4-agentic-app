@@ -13,13 +13,7 @@ from echolot_app.agent.contracts import MAX_DATA_CHARS
 from echolot_app.neowiki.client import NeoWikiNotFound
 from echolot_app.neowiki.models import Schema
 from echolot_app.neowiki.records import MAX_STEPS, Follow, normal_path
-from echolot_app.neowiki.shape import (
-    fitted,
-    follow_text,
-    schema_shape,
-    shape,
-    writable_text,
-)
+from echolot_app.neowiki.shape import fitted, follow_text, schema_shape, shape
 
 from .neowiki_fake import (
     BAROJA,
@@ -28,28 +22,20 @@ from .neowiki_fake import (
     BAROJA_NOTE,
     DONOSTI,
     GENDER,
-    PERSON,
     SPAIN,
     linked_wiki,
 )
 
 
-async def test_the_shape_shows_parts_links_and_what_can_be_written() -> None:
+async def test_the_shape_shows_parts_and_links() -> None:
     found = await schema_shape(linked_wiki().client(), "Person")
-    assert found["write_back_can_set"] == ["Equivalent"]
     by_name = {p["name"]: p for p in found["properties"]}
-    assert by_name["Equivalent"] == {
-        "name": "Equivalent",
-        "type": "url",
-        "required": True,
-        "write_back": True,
-    }
+    assert by_name["Equivalent"] == {"name": "Equivalent", "type": "url", "required": True}
     # a part of the record, with its fields; its name is the column's, not "Name · Name"
     assert by_name["Name"]["part_of_the_record"] == ["Name"]
     assert by_name["Name"]["fields"] == [{"name": "Name", "type": "text", "required": True}]
-    # a link, which the write-back cannot set
+    # a link
     assert by_name["Gender"]["links_to"] == ["Gender Types"]
-    assert "write_back" not in by_name["Gender"]
     # a link inside a part, by the column an import gives it
     (location,) = by_name["Birth"]["fields"]
     assert location["column"] == "Birth · Location of Birth"
@@ -90,11 +76,7 @@ def test_a_shape_too_long_for_the_agent_leaves_out_descriptions_then_linked_reco
     assert "linked_records" not in smallest
 
 
-def test_the_workspace_block_names_what_can_be_written_and_what_was_read() -> None:
-    assert writable_text(PERSON) == "Equivalent (url)"
-    assert writable_text({"propertyDefinitions": {"Name": {"type": "relation"}}}) == (
-        "nothing in this Schema"
-    )
+def test_the_workspace_block_names_what_was_read() -> None:
     assert follow_text(["*"]) == "every link one step away"
     assert follow_text(["*", "Member of Group · Location"]) == (
         "every link one step away, and Member of Group · Location"
@@ -140,7 +122,7 @@ T23 = os.environ.get("ECHOLOT_T23_SCHEMAS")
 @pytest.mark.skipif(not T23, reason="set ECHOLOT_T23_SCHEMAS to the schemas/ of a T2.3 checkout")
 def test_echolots_schemas_have_a_shape() -> None:
     """ECHOLOT's Schemas (ECHOLOT-ECCCH/echolot-T2.3-semantic-interoperability, schemas/): each
-    has a shape; a Person's write-back can set its Equivalent alone."""
+    has a shape within what a tool's answer may hold."""
     schemas = {
         path.stem: Schema.model_validate(json.loads(path.read_text(encoding="utf-8")))
         for path in sorted(Path(T23 or ".").glob("*.json"))
@@ -152,5 +134,4 @@ def test_echolots_schemas_have_a_shape() -> None:
         # the agent gets it whole: a tool's answer is cut short past MAX_DATA_CHARS
         assert len(json.dumps(found, default=str, ensure_ascii=False)) < MAX_DATA_CHARS - 500
     person = shape("Person", schemas)
-    assert person["write_back_can_set"] == ["Equivalent"]
     assert {"Gender", "Nationality", "Birth · Location of Birth"} <= set(person["links"])

@@ -200,6 +200,8 @@ class FakeNeoWiki:
             return httpx.Response(200, json={"violations": self.violations(proposed)})
         if request.method == "PUT" and parts[0] == "subject" and len(parts) == 4:
             return self._set_statement(request, parts[1], parts[3])
+        if request.method == "DELETE" and parts[0] == "subject" and parts[2:3] == ["statements"]:
+            return self._remove_statement(request, parts[1], parts[3])
         return httpx.Response(404, json={"message": f"no route {request.method} {path}"})
 
     def _list(self, params: httpx.QueryParams) -> httpx.Response:
@@ -350,6 +352,35 @@ class FakeNeoWiki:
                 "violations": violations,
                 "subject": self._view(page_id, subject_id, page_fields=True),
                 "schema": self.schemas.get(subject["schema"]),
+            },
+        )
+
+    def _remove_statement(
+        self, request: httpx.Request, subject_id: str, prop: str
+    ) -> httpx.Response:
+        if not self._signed_in(request) or request.headers.get("X-CSRF-TOKEN") != self.csrf:
+            return httpx.Response(403, json={"message": "This endpoint requires a CSRF token"})
+        found = self.find(subject_id)
+        if found is None:
+            return httpx.Response(404, json={"message": f"No Subject {subject_id}"})
+        page_id, subject = found
+        subject["statements"].pop(prop, None)
+        self.pages[page_id]["revision"] = next(self._revisions)
+        self.writes.append(
+            {
+                "subject": subject_id,
+                "property": prop,
+                "statement": None,
+                "comment": _body(request).get("comment"),
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "status": "updated",
+                "subjectId": subject_id,
+                "violations": self.violations(subject),
+                "subject": self._view(page_id, subject_id, page_fields=True),
             },
         )
 

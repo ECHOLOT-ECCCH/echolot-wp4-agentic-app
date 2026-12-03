@@ -60,6 +60,33 @@ describe('LeftPane', () => {
     expect(usePreview.getState().target).toEqual({ kind: 'task' })
   })
 
+  it('opens the mapping, which says where a write-back puts values in NeoWiki', async () => {
+    mockApi([
+      { path: '/api/workspaces/w1/files', body: [] },
+      {
+        path: '/api/workspaces/w1/neowiki/mappings',
+        body: [
+          {
+            id: 'm2',
+            version: 2,
+            schema_name: 'Person',
+            rows: [],
+            note: null,
+            author: 'agent',
+            created_at: '',
+          },
+        ],
+      },
+      {
+        path: '/api/neowiki',
+        body: { enabled: true, url: 'https://wiki.example.org', account: null },
+      },
+    ])
+    renderWithProviders(<LeftPane workspace={workspace} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Mapping\s*v2/ }))
+    expect(usePreview.getState().target).toEqual({ kind: 'mapping' })
+  })
+
   it('says when there are no files yet', async () => {
     mockApi([{ path: '/api/workspaces/w1/files', body: [] }])
     renderWithProviders(<LeftPane workspace={workspace} />)

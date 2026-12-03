@@ -1,0 +1,143 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { MappingView } from '@/features/mapping/MappingView'
+import { usePreview } from '@/lib/uiActions'
+import { mockApi, renderWithProviders } from '@/test/utils'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  usePreview.getState().clear()
+})
+
+const ENTITY = 'http://www.wikidata.org/entity/{qid}'
+const BASE = '/api/workspaces/w1/neowiki/mappings'
+const mapping = (version: number, rows: unknown[]) => ({
+  id: `m${version}`,
+  version,
+  schema_name: 'Person',
+  rows,
+  note: version === 2 ? 'names too' : null,
+  author: version === 2 ? 'user' : 'agent',
+  created_at: '2026-12-03T10:40:00Z',
+})
+const equivalent = { field: 'Equivalent', value: ENTITY, if_set: 'keep', if_empty: 'skip' }
+const name = { field: 'Name', value: '{name}', if_set: 'replace', if_empty: 'remove' }
+const shape = {
+  schema_name: 'Person',
+  description: null,
+  dependent: false,
+  properties: [
+    {
+      name: 'Name',
+      type: 'relation',
+      part_of_the_record: ['Name'],
+      fields: [{ name: 'Name', type: 'text' }],
+    },
+    { name: 'Equivalent', type: 'url' },
+    { name: 'Gender', type: 'relation', links_to: ['Gender Types'] },
+  ],
+  links: { Gender: ['Gender Types'] },
+  linked_records: {},
+}
+const file = {
+  id: 'f1',
+  workspace_id: 'w1',
+  kind: 'input',
+  name: 'neowiki-person.jsonl',
+  size: 1,
+  sha256: null,
+  mime: 'application/x-ndjson',
+  meta: { format: 'jsonl', record_count: 2, neowiki: { schema: 'Person' } },
+  created_at: '',
+}
+
+describe('the mapping', () => {
+  it('shows a version as a table, and the others to choose from', async () => {
+    mockApi([{ path: BASE, body: [mapping(2, [equivalent, name]), mapping(1, [equivalent])] }])
+    renderWithProviders(<MappingView workspaceId="w1" />)
+    const view = await screen.findByTestId('mapping-view')
+    const rows = within(view).getAllByRole('row')
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'In NeoWikiValueIf it holds a valueIf the value is empty',
+      `Equivalent${ENTITY}keep what NeoWiki hasleave the field alone`,
+      'Name{name}replace itremove what it holds',
+    ])
+    expect(view).toHaveTextContent('Schema Person')
+    expect(view).toHaveTextContent('names too')
+    fireEvent.change(within(view).getByLabelText('Mapping version'), { target: { value: '1' } })
+    expect(usePreview.getState().target).toEqual({ kind: 'mapping', version: 1 })
+  })
+
+  it('edits a version into a new one, with the Schema’s fields to choose from', async () => {
+    const { calls } = mockApi([
+      { path: '/api/neowiki/schemas/Person', body: shape },
+      { method: 'POST', path: BASE, status: 201, body: mapping(3, [equivalent, name]) },
+      { path: BASE, body: [mapping(1, [equivalent])] },
+    ])
+    renderWithProviders(<MappingView workspaceId="w1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    const editor = await screen.findByTestId('mapping-editor')
+    fireEvent.click(within(editor).getByRole('button', { name: 'Add a row' }))
+    const field = await within(editor).findByLabelText('Row 2: field')
+    // the record's own values and its parts' fields; not the link
+    await waitFor(() =>
+      expect(
+        within(field)
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual(['a field…', 'Name (text)', 'Equivalent (url)']),
+    )
+    fireEvent.change(field, { target: { value: 'Name' } })
+    fireEvent.change(within(editor).getByLabelText('Row 2: value'), { target: { value: '{name}' } })
+    fireEvent.change(within(editor).getByLabelText('Row 2: if it holds a value'), {
+      target: { value: 'replace' },
+    })
+    fireEvent.change(within(editor).getByLabelText('Row 2: if the value is empty'), {
+      target: { value: 'remove' },
+    })
+    fireEvent.change(within(editor).getByLabelText('Version note'), {
+      target: { value: 'names too' },
+    })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save as new version' }))
+    await waitFor(() =>
+      expect(usePreview.getState().target).toEqual({ kind: 'mapping', version: 3 }),
+    )
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
+      schema_name: 'Person',
+      rows: [equivalent, name],
+      note: 'names too',
+    })
+  })
+
+  it('shows why NeoWiki refused a version', async () => {
+    mockApi([
+      { path: '/api/neowiki/schemas/Person', body: shape },
+      {
+        method: 'POST',
+        path: BASE,
+        status: 422,
+        body: { detail: "row 1 (Born): Person has no field 'Born'" },
+      },
+      { path: BASE, body: [mapping(1, [{ ...equivalent, field: 'Born' }])] },
+    ])
+    renderWithProviders(<MappingView workspaceId="w1" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as new version' }))
+    expect(await screen.findByText("row 1 (Born): Person has no field 'Born'")).toBeInTheDocument()
+  })
+
+  it('starts one for a Schema the workspace has records of', async () => {
+    mockApi([
+      { path: '/api/neowiki/schemas/Person', body: shape },
+      { path: '/api/workspaces/w1/files', body: [file] },
+      { path: BASE, body: [] },
+    ])
+    renderWithProviders(<MappingView workspaceId="w1" />)
+    expect(await screen.findByText('No mapping yet')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Start a mapping' }))
+    const editor = await screen.findByTestId('mapping-editor')
+    expect(editor).toHaveTextContent('Mapping for Person')
+    expect(within(editor).getByLabelText('Row 1: field')).toBeInTheDocument()
+  })
+})

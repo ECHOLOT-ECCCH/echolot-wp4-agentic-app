@@ -1,10 +1,12 @@
-"""NeoWiki, the ECHOLOT core (docs/PLAN.md M7.6): its Schemas, import into the workspace, and
-writing a run's values back. The tools act with the workspace owner's own NeoWiki account; the
-password never reaches the model. Writing is approval-gated: it changes a shared wiki."""
+"""NeoWiki, the ECHOLOT core (docs/PLAN.md M7.6, M7.11): its Schemas, import into the workspace,
+the mapping that says where a run's values go, and writing them back. The tools act with the
+workspace owner's own NeoWiki account; the password never reaches the model. Writing is
+approval-gated: it changes a shared wiki, and approving it approves the mapping."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -20,10 +22,12 @@ from echolot_app.agent.contracts import (
     to_tool_return,
 )
 from echolot_app.agent.deps import AgentDeps
-from echolot_app.db import NeoWikiWriteback, Workspace
-from echolot_app.neowiki import service
+from echolot_app.db import Author, NeoWikiMapping, NeoWikiWriteback, Workspace
+from echolot_app.neowiki import mapping as mapping_store
+from echolot_app.neowiki import service, writeback
 from echolot_app.neowiki.client import NeoWikiError
-from echolot_app.neowiki.shape import fitted, schema_shape
+from echolot_app.neowiki.mapping import MappingError, MappingIn, MappingRow, check_rows
+from echolot_app.neowiki.shape import fitted, read_schemas, schema_shape
 
 if TYPE_CHECKING:
     from echolot_app.state import AppState
@@ -34,13 +38,19 @@ neowiki_toolset: FunctionToolset[AgentDeps] = FunctionToolset()
 WAIT_FOR_WRITE_S = 120.0
 OUTCOMES = {
     "write": "to write",
+    "replace": "to replace",
+    "add": "to add",
+    "remove": "to remove",
     "written": "written",
+    "replaced": "replaced",
+    "added": "added",
+    "removed": "removed",
     "same": "already so",
-    "different": "holds another value",
+    "different": "holding another value, kept",
+    "no_value": "no value",
+    "missing": "not in the record",
     "conflict": "changed in NeoWiki since the import",
     "refused": "refused",
-    "no_value": "no value",
-    "missing": "no NeoWiki record",
     "failed": "failed",
 }
 
@@ -48,10 +58,8 @@ OUTCOMES = {
 @neowiki_toolset.tool
 async def neowiki_schemas(ctx: RunContext[AgentDeps], name: str | None = None) -> ToolReturn:
     """List NeoWiki's Schemas, or describe one in full, which you do before you tell the user
-    what its records hold, propose what to import, or propose a write-back. For each property:
-    its type, whether it is required or takes several values, and the column an import gives it.
-    Also:
-    - which properties the write-back can set (`write_back_can_set`);
+    what its records hold, propose what to import, or draft a mapping. For each property: its
+    type, whether it is required or takes several values, and the path an import gives it. Also:
     - the parts of the record (Subjects on its page, such as a Person's Name), with their fields;
     - the links to records on other pages (`links`, by column path, what neowiki_import's
       `follow` names);
@@ -83,11 +91,9 @@ async def neowiki_schemas(ctx: RunContext[AgentDeps], name: str | None = None) -
     except _REFUSALS as exc:
         return error_result(str(exc))
     parts = sum(1 for p in data["properties"] if "part_of_the_record" in p)
-    can_set = ", ".join(data["write_back_can_set"]) or "nothing"
     summary = (
         f"Schema {data['schema']}: {len(data['properties'])} properties, {parts} part(s) of the "
-        f"record, {len(data['links'])} link(s) to records on other pages; the write-back can "
-        f"set {can_set}"
+        f"record, {len(data['links'])} link(s) to records on other pages"
     )
     return to_tool_return(ToolResult(summary=summary, data=data))
 
@@ -154,83 +160,134 @@ async def neowiki_import(
 
 
 @neowiki_toolset.tool
-async def neowiki_preview_write_back(
-    ctx: RunContext[AgentDeps],
-    run_id: str,
-    property: str,
-    column: str,
-    template: str = "{value}",
-    replace: bool = False,
-) -> ToolReturn:
-    """What writing a run's values back to NeoWiki would do, without writing anything: for each
-    row, the value and whether it would be written, is already there, would replace another
-    value, or is refused, and why. Use it before neowiki_write_back and tell the user the
-    counts. It works from the import; the write checks every row against NeoWiki again.
+async def mapping_read(ctx: RunContext[AgentDeps], version: int | None = None) -> ToolReturn:
+    """The workspace's mapping, which says where a write-back puts the run's values in NeoWiki
+    (the latest version, or the one asked for), and open it for the user. The user may have
+    edited it.
 
     Args:
-        run_id: A finished run over a file imported from NeoWiki.
-        property: The Schema property to set, e.g. "Equivalent".
-        column: The run's output column that holds each record's value, as the script decided
-            it by the rule agreed with the user (empty where nothing is to be written).
-        template: How the value is written, with {value}, e.g.
-            "http://www.wikidata.org/entity/{value}" when the column holds QIDs and the property
-            is a URL such as Equivalent.
-        replace: Replace a value NeoWiki already has, only when the user asks for it.
+        version: A version; leave it out for the latest.
+    """
+    async with ctx.deps.session() as db:
+        found = await mapping_store.get_mapping(db, ctx.deps.workspace.id, version)
+    if found is None:
+        which = "no mapping yet" if version is None else f"no version {version} of the mapping"
+        return error_result(f"{which}; draft one with mapping_write")
+    data = _mapping_data(found)
+    who = "you" if found.author == "agent" else "the user"
+    summary = (
+        f"Mapping version {found.version} for {found.schema_name}, by {who}: "
+        f"{len(found.rows)} row(s)"
+    )
+    action = UiAction(type="open_mapping", mapping_version=found.version)
+    return to_tool_return(ToolResult(summary=summary, data=data, ui_actions=[action]))
+
+
+@neowiki_toolset.tool
+async def mapping_write(
+    ctx: RunContext[AgentDeps], schema: str, rows: list[MappingRow], note: str
+) -> ToolReturn:
+    """Store a new version of the workspace's mapping, which says where a write-back puts the
+    run's values in NeoWiki, and open it for the user. Each row is one field of the record, by
+    its path as neowiki_schemas gives it: the record's own values and its parts' fields (a
+    Person's "Name" is its Name part's name). The value is a template over the run's output
+    columns and the record's fields, e.g. "http://www.wikidata.org/entity/{qid}" for a QID in
+    a URL such as Equivalent, or fixed text. Say for each row what happens when the field holds
+    another value (keep, replace, add) and when the value comes out empty (skip, remove). The
+    rows are checked against the Schema. Write it from what the user agreed, explain each row,
+    and change it when the user asks.
+
+    Args:
+        schema: The Schema of the records, e.g. "Person".
+        rows: The fields and where their values come from.
+        note: One sentence on what changed, for the version list.
     """
     deps, app = ctx.deps, _app(ctx)
     if app is None:
         return error_result(OFF)
-    mapping, run = _mapping(property, column, template, replace), _uuid(run_id)
-    if mapping is None:
-        return error_result("the property, column or template is not valid")
+    try:
+        data = MappingIn(schema_name=schema.strip(), rows=rows, note=note.strip() or None)
+    except ValidationError as exc:
+        return error_result(f"the mapping is not valid: {exc.errors()[0]['msg']}")
+    try:
+        async with deps.session() as db:
+            owner = await _owner(db, deps)
+            async with service.signed_in(app, db, owner) as client:
+                schemas = await read_schemas(client, data.schema_name)
+            check_rows(data.rows, data.schema_name, schemas)
+            saved = await mapping_store.save_mapping(db, deps.workspace.id, data, Author.AGENT)
+            await db.commit()
+    except MappingError as exc:
+        return error_result(f"the mapping does not fit {schema}: {exc}")
+    except _REFUSALS as exc:
+        return error_result(str(exc))
+    summary = f"Saved mapping version {saved.version} for {saved.schema_name}: {len(rows)} row(s)"
+    action = UiAction(type="open_mapping", mapping_version=saved.version)
+    return to_tool_return(
+        ToolResult(summary=summary, data=_mapping_data(saved), ui_actions=[action])
+    )
+
+
+@neowiki_toolset.tool
+async def neowiki_preview_write_back(
+    ctx: RunContext[AgentDeps], run_id: str, mapping_version: int | None = None
+) -> ToolReturn:
+    """What writing a run's values to NeoWiki by the mapping would do, without writing anything:
+    for each row of the mapping, how many values it would write, replace, add or remove, how
+    many NeoWiki has already, keeps, or refuses and why; and a few records with their changes.
+    Use it before neowiki_write_back and tell the user the counts. It works from the import; the
+    write checks every change against NeoWiki again.
+
+    Args:
+        run_id: A finished run over a file imported from NeoWiki.
+        mapping_version: A version of the mapping; leave it out for the latest.
+    """
+    deps, app = ctx.deps, _app(ctx)
+    if app is None:
+        return error_result(OFF)
+    run = _uuid(run_id)
     if run is None:
         return error_result(f"{run_id!r} is not a run ID")
     try:
         async with deps.session() as db:
-            found = await service.preview(app, db, deps.workspace.id, run, mapping)
+            found = await writeback.preview(app, db, deps.workspace.id, run, mapping_version)
     except _REFUSALS as exc:
         return error_result(str(exc))
-    counts = _counts(found["counts"])
-    summary = f"A write-back of {property} would do this with {found['total']} rows: {counts}"
+    summary = (
+        f"A write-back by mapping version {found['mapping_version']} would do this with "
+        f"{found['records']} record(s): {_counts(found['counts']) or 'nothing'}"
+    )
+    data = _fitted_preview(found)
     return to_tool_return(
         ToolResult(
-            summary=summary, data=found, ui_actions=[UiAction(type="open_run", run_id=run_id)]
+            summary=summary, data=data, ui_actions=[UiAction(type="open_run", run_id=run_id)]
         )
     )
 
 
 @neowiki_toolset.tool(requires_approval=True)
 async def neowiki_write_back(
-    ctx: RunContext[AgentDeps],
-    run_id: str,
-    property: str,
-    column: str,
-    purpose: str,
-    template: str = "{value}",
-    replace: bool = False,
+    ctx: RunContext[AgentDeps], run_id: str, purpose: str, mapping_version: int | None = None
 ) -> ToolReturn:
-    """Write a run's values to NeoWiki: one value per Subject, under the user's own account,
-    with an edit summary naming the run. Every row is read again first, checked, and dry-run by
-    NeoWiki; rows changed in NeoWiki since the import, or refused, are left alone. The user
-    approves on a card; a write-back changes a wiki other people use, so propose it only once
-    the user has agreed the rule that filled the column and seen its results on a sample, after
-    neowiki_preview_write_back. It runs in the background; a small one ends before this
-    answers, a large one goes on (see neowiki_write_back_status).
+    """Write a run's values to NeoWiki by the mapping, under the user's own account, with an
+    edit summary naming the run and the mapping's version. Every change is read again first,
+    compared with the import, and dry-run by NeoWiki; one changed in NeoWiki since the import,
+    or refused, is left alone. The user approves on a card that shows the mapping and what it
+    would do: approving it approves the mapping, and nothing else limits what it writes
+    (values replaced or removed included). Propose it only once the user has agreed the rules
+    and the mapping and seen their results on a sample, after neowiki_preview_write_back. It
+    runs in the background; a small one ends before this answers, a large one goes on (see
+    neowiki_write_back_status).
 
     Args:
         run_id: A finished run over a file imported from NeoWiki.
-        property: The Schema property to set, e.g. "Equivalent".
-        column: The run's output column that holds each record's value.
         purpose: One sentence for the approval card, e.g. "Add the Wikidata links we agreed on".
-        template: How the value is written, with {value}.
-        replace: Replace a value NeoWiki already has, only when the user asked for it.
+        mapping_version: A version of the mapping; leave it out for the latest.
     """
     deps, app = ctx.deps, _app(ctx)
     if app is None:
         return error_result(OFF)
-    mapping, run = _mapping(property, column, template, replace), _uuid(run_id)
-    if mapping is None:
-        return error_result("the property, column or template is not valid")
+    run = _uuid(run_id)
     if run is None:
         return error_result(f"{run_id!r} is not a run ID")
     try:
@@ -238,10 +295,10 @@ async def neowiki_write_back(
             owner = await _owner(db, deps)
             if owner is None:
                 return error_result("the workspace has no owner to write as")
-            writeback = await service.start_writeback(
-                app, db, owner, deps.workspace.id, run, mapping
+            started = await writeback.start_writeback(
+                app, db, owner, deps.workspace.id, run, mapping_version
             )
-            writeback_id = writeback.id
+            writeback_id = started.id
     except _REFUSALS as exc:
         return error_result(str(exc))
     return await _status_result(deps, writeback_id, wait=WAIT_FOR_WRITE_S)
@@ -307,7 +364,14 @@ def _counts(counts: dict[str, int]) -> str:
     return ", ".join(f"{counts[k]} {OUTCOMES.get(k, k)}" for k in order if counts.get(k))
 
 
-_REFUSALS = (service.NeoWikiOff, service.NoAccount, service.WriteBackError, NeoWikiError)
+_REFUSALS = (
+    service.NeoWikiOff,
+    service.NoAccount,
+    service.WriteBackError,
+    MappingError,
+    NeoWikiError,
+)
+LIMIT = MAX_DATA_CHARS - 500
 
 
 OFF = "NeoWiki is not set up on this server (ECHO_NEOWIKI_URL)"
@@ -324,12 +388,26 @@ async def _owner(db: Any, deps: AgentDeps) -> uuid.UUID | None:
     return workspace.owner_id if workspace else None
 
 
-def _mapping(property: str, column: str, template: str, replace: bool) -> service.Mapping | None:
-    fields = {"property": property, "column": column, "template": template}
-    try:
-        return service.Mapping.model_validate({**fields, "replace": replace})
-    except ValidationError:
-        return None
+def _mapping_data(found: NeoWikiMapping) -> dict[str, Any]:
+    return {
+        "version": found.version,
+        "schema": found.schema_name,
+        "rows": found.rows,
+        "note": found.note,
+        "author": found.author,
+    }
+
+
+def _fitted_preview(found: dict[str, Any]) -> dict[str, Any]:
+    """The preview for the model: the counts, and the example records' changes without their
+    trees, as many as fit a tool's answer."""
+    data = {k: v for k, v in found.items() if k != "examples"}
+    examples = [
+        {k: v for k, v in example.items() if k != "record"} for example in found["examples"]
+    ]
+    while examples and len(json.dumps({**data, "examples": examples}, default=str)) > LIMIT:
+        examples.pop()
+    return {**data, "examples": examples}
 
 
 def _uuid(value: str) -> uuid.UUID | None:

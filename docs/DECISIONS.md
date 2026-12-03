@@ -1316,3 +1316,26 @@ three questions, the owner answered:
 - **Order:** M7.10 the trees and the record view; M7.11 the mapping, and the write-back by it of
   values anywhere in a record, removals included; M7.12 links; M7.13 parts. A CSV made into new
   NeoWiki records by a mapping is in the backlog.
+
+## 2026-12-03 The mapping as built (M7.11)
+
+- **Contracts.** 7.8: `open_mapping` and `mapping_version`. 7.9: `mapping_read` and
+  `mapping_write`; `neowiki_preview_write_back` and `neowiki_write_back` take a mapping version
+  in place of property, column and template, and the browser's routes the same
+  (`/neowiki/mappings`, `{mapping_version}`). The write-back by property, column and template is
+  gone: a mapping with one row does what it did.
+- **A row's field** is resolved against the Schema and its parts' Schemas. A part named like its
+  one field is that field, as the record view shows it: a Person's "Name" is its Name part's
+  name. A path through a link is refused (see "Where a mapping writes" above). Until M7.12 and
+  M7.13 a row on a link or a whole part is refused with what comes when.
+- **Outcomes** name what a change does: to write (the field was empty), to replace, to add, to
+  remove; once written, written, replaced, added, removed. Already so, holding another value
+  (kept), no value, not in the record, changed since the import, refused and failed as before.
+- **The import is the snapshot.** The preview judges every change from the import, with the
+  Schemas the import read. The write reads again each Subject it would change, with NeoWiki's
+  Schemas as they are then; what was already so at the import is not read again, so a change
+  made in NeoWiki since then is not undone by a write-back from an older import: import again.
+- **Removing** a value is NeoWiki's `DELETE …/statements/{property}`. NeoWiki's rules still
+  apply to it: removing a required value is refused (a `required` warning), as any change with a
+  violation on its field is.
+

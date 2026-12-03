@@ -7,6 +7,7 @@ export type PreviewTarget =
   | { kind: 'task' }
   | { kind: 'script'; version?: number }
   | { kind: 'run'; runId: string; row?: number }
+  | { kind: 'mapping'; version?: number }
   | { kind: 'none' }
 
 interface PreviewState {
@@ -55,6 +56,10 @@ export function targetFor(action: UiAction): PreviewTarget | null {
       return action.run_id
         ? withRow({ kind: 'run' as const, runId: action.run_id }, action.row)
         : null
+    case 'open_mapping':
+      return action.mapping_version
+        ? { kind: 'mapping', version: action.mapping_version }
+        : { kind: 'mapping' }
     default:
       return null
   }

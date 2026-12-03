@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import ToolReturn
 from pydantic_ai.ui.vercel_ai.response_types import DataChunk
 
-UiActionType = Literal["open_file", "open_task", "open_script", "open_run"]
+UiActionType = Literal["open_file", "open_task", "open_script", "open_run", "open_mapping"]
 
 MAX_SUMMARY_CHARS = 500
 MAX_DATA_CHARS = 24_000  # roughly 6,000 tokens
@@ -26,6 +26,7 @@ class UiAction(BaseModel):
     script_version: int | None = None
     run_id: str | None = None
     row: int | None = None  # 0-based record row in the file or run
+    mapping_version: int | None = None  # open_mapping (docs/PLAN.md M7.11)
 
 
 class ArtifactRef(BaseModel):
