@@ -116,6 +116,19 @@ export function useDeleteFile(workspaceId: string) {
   })
 }
 
+/** The fields a list of nested records shows after the label (docs/PLAN.md M7.10). */
+export function useSetListColumns(workspaceId: string, fileId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (columns: string[]) =>
+      api<FileRecord>(`${base(workspaceId)}/files/${fileId}/list-columns`, {
+        method: 'PUT',
+        json: { columns },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.files(workspaceId) }),
+  })
+}
+
 export function useRecords(workspaceId: string, fileId: string, offset: number, limit: number) {
   return useQuery({
     queryKey: keys.records(workspaceId, fileId, offset, limit),

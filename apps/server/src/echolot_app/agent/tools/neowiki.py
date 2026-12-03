@@ -97,17 +97,17 @@ async def neowiki_import(
     ctx: RunContext[AgentDeps], schema: str, limit: int = 1000, follow: list[str] | None = None
 ) -> ToolReturn:
     """Read a Schema's Subjects from NeoWiki into a new input file of this workspace (newest
-    first, at most `limit`). It only reads, with the user's own account. Each record is plain
-    text, several values in one cell separated by "; ":
-    - "Label", then one column per property;
-    - the parts of the record (Subjects on its page) in columns named by the path: a Person's
-      "Name" and "Statement", "Birth · Timespan · Start";
-    - each link to a record on another page: its label, and, when that record is read in full,
-      its values under the link's path ("Gender · URL", "Member of Group · Name");
+    first, at most `limit`). It only reads, with the user's own account. Each record is a tree:
+    - "Label", then the record's properties in the Schema's order;
+    - its own values as text, several separated by "; ";
+    - its parts (Subjects on its page, a Person's "Name", "Birth") as lists of nested records;
+    - each link to a record on another page as a nested record with its "Label", and, when that
+      record is read in full, its values ("Gender": [{"Label": "male", "URL": …}]);
     - "NeoWiki record", a link to where NeoWiki shows the record in full;
-    - `_neowiki`, hidden from the table, says where the record came from. Scripts leave it alone;
-      the write-back needs it.
-    The answer says what the records lack by the Schema's rules.
+    - `_neowiki` on each Subject says which it is. Scripts leave it alone; the write-back
+      needs it.
+    The file tools name the values by path ("Birth · Location of Birth", "Gender · URL"). The
+    answer says what the records lack by the Schema's rules.
 
     Args:
         schema: The Schema's name, e.g. "Person".
@@ -144,7 +144,7 @@ async def neowiki_import(
         "name": record.name,
         "records": origin["count"],
         "complete": origin["complete"],
-        "columns": record.meta.get("columns"),
+        "paths": record.meta.get("paths"),
         "follow": origin["follow"],
         "linked": linked,
         "check": origin["check"],

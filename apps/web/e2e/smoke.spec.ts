@@ -183,6 +183,10 @@ test('the NeoWiki round trip: bot password, import, run, write back', async ({ p
   await page.getByLabel('Schema').selectOption('Person')
   await page.getByRole('button', { name: 'Import', exact: true }).click()
   await expect(page.getByTestId('neowiki-banner')).toContainText('Schema Person, 2 records')
+  // the records as trees: listed by their label, one of them whole
+  // his label, and his Name in the list's fields
+  await page.getByRole('cell', { name: 'Pío Baroja', exact: true }).first().click()
+  await expect(page.getByTestId('record-tree')).toContainText('Spanish novelist.')
 
   await page.getByRole('button', { name: /^Script/ }).click()
   await page.getByLabel('Script code').locator('.cm-content').click()

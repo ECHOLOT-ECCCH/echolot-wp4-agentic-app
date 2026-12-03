@@ -1,21 +1,19 @@
-"""NeoWiki Subjects as the workbench's records (docs/PLAN.md M7.4, M7.9), readable as a table.
+"""NeoWiki Subjects as the workbench's records (docs/PLAN.md M7.4, M7.9, M7.10): one record per
+main Subject, a tree a person can read (``echolot_app.tree``).
 
-One record per main Subject, in plain text: its label, then one column per property in the
-Schema's order, several values in one cell separated by "; ".
-
-- **Parts:** a relation to a Subject on the same page (a dependent Name, Statement or Birth: a
-  part of the record) shows that Subject's values in columns named by the path ("Birth · Timespan
-  · Start"). A part that repeats its parent's name is left out, so a Person's "Name" is its Name's
-  name.
-- **Links:** a relation to a record on another page shows that record's label. When the import
-  reads the linked record in full (``Follow``), its values and parts follow in columns under the
-  link's path ("Gender · URL", "Member of Group · Name").
+- **Its own values** as plain text, several in one value separated by "; ".
+- **Parts:** a relation to Subjects on the same page (a dependent Name, Statement or Birth: parts
+  of the record) holds them as nested records, with their own values and parts.
+- **Links:** a relation to records on other pages holds each as a nested record with its
+  ``Label``. When the import reads the linked record in full (``Follow``), its values and parts
+  are there too.
 - **"NeoWiki record":** a link to the record's Special:Subject page, where NeoWiki shows it in
   full.
 
-``_neowiki`` keeps where the record came from, and the Subject's own values as they were read, for
-the write-back. It is left out of the file's columns, so the table, the run view and the CSV export
-do not show it; scripts and the write-back still find it in the record.
+``_neowiki`` on every Subject says which it is (ID, Schema; ``link`` for a linked record). On the
+record and its parts it keeps the Statements as they were read, for the write-back to compare
+against. The record view, the tables and the CSV export leave it out; scripts find it in the
+record.
 """
 
 from __future__ import annotations
@@ -27,12 +25,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from echolot_app.neowiki.models import Schema, Statement, Subject, SubjectSummary
+from echolot_app.tree import LABEL, PATH, SEPARATOR, label_column
 
 HIDDEN = "_neowiki"
-LABEL = "Label"
 RECORD = "NeoWiki record"
-SEPARATOR = "; "
-PATH = " · "
 # how deep relations to Subjects on the same page (parts of parts) are followed
 MAX_DEPTH = 3
 # in ``Follow``: every link one step away from the record's page
@@ -82,9 +78,9 @@ def normal_path(path: str) -> str:
 
 @dataclass
 class Walk:
-    """One record as read so far: its columns, and the linked records it still needs."""
+    """One record as read so far: its tree, and the linked records it still needs."""
 
-    columns: dict[str, list[str]] = field(default_factory=dict)
+    node: dict[str, Any] = field(default_factory=dict)
     # linked records to read in full
     to_read: set[str] = field(default_factory=set)
     # linked records shown by their label, not read yet
@@ -93,7 +89,7 @@ class Walk:
 
 class Reader:
     """Builds the records of an import from the Subjects NeoWiki gave: those on the records'
-    pages, and those of the linked records read in full."""
+    pages, the linked records read in full, and those read only for their label."""
 
     def __init__(self, schemas: dict[str, Schema], follow: Follow) -> None:
         self.schemas = schemas
@@ -103,8 +99,6 @@ class Reader:
         self.full: set[str] = set()
         # linked records NeoWiki would not give: they keep their ID as their label
         self.failed: set[str] = set()
-        # the labels of linked records read only for their label
-        self.labels: dict[str, str] = {}
         # the chosen paths some record links through
         self.used: set[str] = set()
 
@@ -117,14 +111,14 @@ class Reader:
 
     def walk(self, main: Subject) -> Walk:
         walk = Walk()
-        self._walk(main, main.page_id, [], 0, 0, frozenset({main.id}), walk)
+        walk.node = self._node(main, main.page_id, [], 0, 0, frozenset({main.id}), walk)
         return walk
 
     def unused(self) -> list[str]:
         """The chosen paths no record links through."""
         return sorted(self.follow.paths - self.used - {ALL})
 
-    def _walk(
+    def _node(
         self,
         subject: Subject,
         page_id: int | None,
@@ -133,44 +127,69 @@ class Reader:
         steps: int,
         seen: frozenset[str],
         walk: Walk,
-    ) -> None:
+    ) -> dict[str, Any]:
+        """The Subject's values in the Schema's order: its own as text, its parts and its links
+        as nested records. ``prefix`` is its path, which ``Follow`` names links by."""
         schema = self.schemas.get(subject.schema_name)
         order = list(schema.property_definitions) if schema else []
         names = [n for n in order if n in subject.statements]
         names += [n for n in subject.statements if n not in order]
+        node: dict[str, Any] = {}
         for name in names:
             statement = subject.statements[name]
             path = prefix if prefix and prefix[-1] == name else [*prefix, name]
             column = PATH.join(path)
             if statement.property_type != "relation":
-                walk.columns.setdefault(column, []).extend(_texts(statement))
+                texts = _texts(statement)
+                if texts:
+                    node[name] = SEPARATOR.join(texts)
                 continue
+            items: list[dict[str, Any]] = []
             for relation in statement.relations():
                 target = self.known.get(relation.target)
                 if target is not None and page_id is not None and target.page_id == page_id:
                     # a part of the record, on its page
+                    if target.id in seen or depth >= MAX_DEPTH:
+                        items.append(self._reference(relation.target, link=False))
+                        continue
                     inside = seen | {target.id}
-                    if target.id not in seen and depth < MAX_DEPTH:
-                        self._walk(target, page_id, path, depth + 1, steps, inside, walk)
-                    else:
-                        walk.columns.setdefault(column, []).append(self._label(relation.target))
+                    part = self._node(target, page_id, path, depth + 1, steps, inside, walk)
+                    part[HIDDEN] = _origin(target)
+                    items.append(part)
                     continue
                 # a record on another page: its label, and its values when it is read in full
-                walk.columns.setdefault(column, []).append(self._label(relation.target))
-                if target is None and relation.target not in self.labels.keys() | self.failed:
+                linked = self._reference(relation.target, link=True)
+                items.append(linked)
+                if target is None and relation.target not in self.failed:
                     walk.to_label.add(relation.target)
                 if relation.target in seen or not self.follow.opens(column, steps):
                     continue
                 if column in self.follow.paths:
                     self.used.add(column)
                 if target is not None and relation.target in self.full:
-                    self._walk(target, target.page_id, path, 0, steps + 1, seen | {target.id}, walk)
+                    inside = seen | {target.id}
+                    values = self._node(target, target.page_id, path, 0, steps + 1, inside, walk)
+                    linked |= {k: v for k, v in values.items() if k != LABEL}
+                    linked[HIDDEN] = linked.pop(HIDDEN)  # the bookkeeping last
                 elif relation.target not in self.failed:
                     walk.to_read.add(relation.target)
+            if items:
+                node[name] = items
+        return node
+
+    def _reference(self, subject_id: str, *, link: bool) -> dict[str, Any]:
+        """A Subject by its label, and which it is."""
+        found = self.known.get(subject_id)
+        hidden: dict[str, Any] = {"subject": subject_id}
+        if found is not None:
+            hidden["schema"] = found.schema_name
+        if link:
+            hidden["link"] = True
+        if subject_id in self.failed:
+            hidden["unreadable"] = True
+        return {LABEL: self._label(subject_id), HIDDEN: hidden}
 
     def _label(self, subject_id: str) -> str:
-        if subject_id in self.labels:
-            return self.labels[subject_id]
         found = self.known.get(subject_id)
         return (found.label or found.display_name if found else None) or subject_id
 
@@ -178,24 +197,28 @@ class Reader:
 def import_record(
     main: Subject, summary: SubjectSummary, reader: Reader, record_url: str
 ) -> dict[str, Any]:
-    columns = reader.walk(main).columns
-    label = LABEL if LABEL not in columns else f"{LABEL} (NeoWiki)"
+    node = reader.walk(main).node
+    label = LABEL if LABEL not in node else f"{LABEL} (NeoWiki)"
     record: dict[str, Any] = {label: main.label or main.display_name or ""}
-    record |= {name: SEPARATOR.join(parts) if parts else None for name, parts in columns.items()}
+    record |= node
     record[RECORD] = record_url
     record[HIDDEN] = {
-        "subject": main.id,
-        "schema": main.schema_name,
+        **_origin(main),
         "page_id": summary.page_id,
         "page_title": summary.page_title,
         "last_edited": summary.last_edited,
-        "statements": {
-            name: raw(statement)
-            for name, statement in main.statements.items()
-            if statement.property_type != "relation"
-        },
     }
     return record
+
+
+def _origin(subject: Subject) -> dict[str, Any]:
+    """A Subject of the record (the record itself or a part): which it is, and its Statements as
+    they were read, links included."""
+    return {
+        "subject": subject.id,
+        "schema": subject.schema_name,
+        "statements": {name: raw(statement) for name, statement in subject.statements.items()},
+    }
 
 
 def ordered_columns(columns: list[str], schema: Schema) -> list[str]:
@@ -206,6 +229,18 @@ def ordered_columns(columns: list[str], schema: Schema) -> list[str]:
     middle = [c for c in columns if c not in (label, RECORD, HIDDEN)]
     middle.sort(key=lambda c: (order.get(c.split(PATH)[0], len(order)), columns.index(c)))
     return [c for c in (label,) if c in columns] + middle + [c for c in (RECORD,) if c in columns]
+
+
+def default_list_columns(paths: list[str], schema: Schema, count: int = 3) -> list[str]:
+    """The fields the record list shows until someone chooses others: the record's own values
+    first (where reconciliation's URIs go), then the first of the rest, in the Schema's order."""
+    candidates = [p for p in paths if p != RECORD and label_column([p]) is None]
+    own = [
+        p
+        for p in candidates
+        if (d := schema.property_definitions.get(p)) is not None and d.type != "relation"
+    ]
+    return (own + [p for p in candidates if p not in own])[:count]
 
 
 def raw(statement: Statement | None) -> Any:

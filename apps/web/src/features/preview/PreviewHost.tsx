@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { NeoWikiBanner } from '@/features/preview/NeoWikiBanner'
+import { RecordBrowser } from '@/features/preview/RecordBrowser'
 import { Pager, RecordsTable } from '@/features/preview/RecordsTable'
 import { TextPreview } from '@/features/preview/TextPreview'
 import { RunView } from '@/features/runs/RunView'
@@ -70,7 +71,9 @@ export function PreviewHost({ workspaceId }: { workspaceId: string }) {
         </Button>
       </div>
       <div className="min-h-0 flex-1">
-        {isRecordsFile(file) ? (
+        {isRecordsFile(file) && file.meta.nested ? (
+          <RecordBrowser key={file.id} workspaceId={workspaceId} file={file} row={target.row} />
+        ) : isRecordsFile(file) ? (
           <FileTable key={file.id} workspaceId={workspaceId} file={file} row={target.row} />
         ) : file.meta.error ? (
           <Empty title="Not readable as records" body={file.meta.error} />

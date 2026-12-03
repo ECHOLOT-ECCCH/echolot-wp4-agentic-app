@@ -20,6 +20,11 @@ export interface FileMeta {
   ragged_rows?: number
   invalid_count?: number
   error?: string
+  /** Records that hold records (docs/PLAN.md M7.10): their values' paths, and the fields the
+   *  list of records shows after the label (the first few until chosen). */
+  nested?: boolean
+  paths?: string[]
+  list_columns?: string[]
   /** Set on a file imported from NeoWiki (docs/PLAN.md M7.4). */
   neowiki?: NeoWikiOrigin
   [key: string]: unknown
@@ -279,6 +284,10 @@ export interface NeoWikiOrigin {
   imported_at: string
   count: number
   complete: boolean
+  /** "tree" for records as trees (M7.10); missing on files imported before, with flat records. */
+  records?: string
+  /** Where NeoWiki shows a Subject, with `{id}` for its ID. */
+  subject_url?: string
   /** The linked records read in full, by column path: "*" is every link one step away, []
    *  none. Missing on files imported before imports read them (their labels only). */
   follow?: string[]

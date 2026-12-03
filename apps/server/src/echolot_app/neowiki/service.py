@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from echolot_app import tree
 from echolot_app.crypto import SecretBoxError
 from echolot_app.db import File, FileKind, NeoWikiAccount, NeoWikiWriteback, Run, utcnow
 from echolot_app.neowiki.check import RecordCheck
@@ -46,6 +47,7 @@ from echolot_app.neowiki.records import (
     RECORD,
     Follow,
     Reader,
+    default_list_columns,
     import_record,
     ordered_columns,
     raw,
@@ -196,6 +198,10 @@ async def import_schema(
     ]
     if not records:
         raise NoSubjects(f"NeoWiki has no Subjects of the Schema {schema_name!r}")
+    # where a person opens any of the Subjects: the record's address with another ID in it
+    first = mains[0][1].id
+    subject_url = urls[first].replace(first, "{id}")
+    paths = ordered_columns(tree.paths(records), schema)
 
     body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode()
     name = f"neowiki-{_slug(schema_name)}-{utcnow():%Y-%m-%d-%H%M}.jsonl"
@@ -204,9 +210,12 @@ async def import_schema(
     )
     file.meta = {
         **file.meta,
-        # the record keeps _neowiki for the write-back; the table and the export leave it out
+        # the record keeps _neowiki for the write-back; the views and the export leave it out
         "columns": ordered_columns(list(file.meta.get("columns") or []), schema),
         "hidden_columns": [HIDDEN],
+        "nested": True,
+        "paths": paths,
+        "list_columns": default_list_columns(paths, schema),
         "neowiki": {
             "wiki": wiki,
             "schema": schema_name,
@@ -214,6 +223,9 @@ async def import_schema(
             "imported_at": utcnow().isoformat(),
             "count": len(records),
             "complete": complete,
+            # records as trees (M7.10); a file imported before holds flat records
+            "records": "tree",
+            "subject_url": subject_url,
             "follow": reader.follow.listed(),
             "linked": {
                 "read": linked,
@@ -221,6 +233,11 @@ async def import_schema(
                 "unused_paths": reader.unused(),
             },
             "schema_definition": schema.model_dump(mode="json", by_alias=True, exclude_none=True),
+            # every Schema the records' Subjects are of, for checking a change to any of them
+            "schemas": {
+                name: found.model_dump(mode="json", by_alias=True, exclude_none=True)
+                for name, found in sorted(schemas.items())
+            },
             "check": {
                 "records_wanting": wanting,
                 "violations": [
@@ -263,10 +280,9 @@ async def _read_linked(client: NeoWikiClient, reader: Reader, mains: list[Subjec
     labels: set[str] = set().union(*(reader.walk(main).to_label for main in mains))
     for target in sorted(labels):
         try:
-            found_subject = await client.subject(target)
-            reader.labels[target] = found_subject.label or found_subject.display_name or target
+            reader.add([await client.subject(target)])
         except NeoWikiError:
-            reader.labels[target] = target
+            reader.failed.add(target)
     return read
 
 

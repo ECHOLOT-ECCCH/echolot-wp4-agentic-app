@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from echolot_app import tree
 from echolot_app.db import Author, File, Run, RunStatus, Script
 from echolot_app.deps import DbSession, State, require_workspace
 from echolot_app.runs.service import (
@@ -118,6 +119,8 @@ async def run_rows(
     input_file = await db.get(File, run.input_file_id)
     result = await db.get(File, run.result_file_id) if run.result_file_id else None
     in_columns = list(input_file.meta.get("columns") or []) if input_file else []
+    if input_file is not None and input_file.meta.get("nested"):
+        in_columns = tree.list_columns(input_file.meta)
     if input_file is None or result is None:
         return RunRowsPage(
             total=0,
@@ -133,6 +136,12 @@ async def run_rows(
         return result_rows(state.storage, input_file, result, offset, limit, where=where)
 
     total, rows = await anyio.to_thread.run_sync(page)
+    if input_file.meta.get("nested"):
+        # records holding records: each one's label and the fields its file's list shows
+        in_columns = tree.list_columns(input_file.meta)
+        for r in rows:
+            values = tree.flat_text(r["input"])
+            r["input"] = {c: values.get(c) for c in in_columns}
     return RunRowsPage(
         total=total,
         offset=offset,

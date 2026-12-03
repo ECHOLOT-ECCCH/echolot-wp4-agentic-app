@@ -15,7 +15,7 @@ from pydantic_ai.toolsets import FunctionToolset
 
 from echolot_app.agent.contracts import ToolResult, UiAction, error_result, to_tool_return
 from echolot_app.agent.deps import AgentDeps
-from echolot_app.agent.tools.files import clip_record
+from echolot_app.agent.tools.files import clip_record, for_model, nested
 from echolot_app.db import Author, File, Run, RunStatus, Script
 from echolot_app.runs.service import (
     RowFilter,
@@ -102,7 +102,7 @@ async def _rows(
     total, rows = await anyio.to_thread.run_sync(page)
     shown = []
     for row in rows:
-        row["input"], _ = clip_record(row["input"], 2000)
+        row["input"], _ = clip_record(for_model(row["input"], nested(source)), 2000)
         row["output"], _ = clip_record(row["output"], 2000)
         shown.append(row)
     return total, shown

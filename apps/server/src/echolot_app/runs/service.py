@@ -16,6 +16,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from echolot_app import tree
 from echolot_app.db import File, FileKind, Run, RunStatus, Script, utcnow
 from echolot_app.records import RecordsReader, normalize, runner_line
 from echolot_app.runs.executor import ExecState, Executor, app_status
@@ -332,8 +333,10 @@ def export_csv(
     input_file: File,
     result: File,
 ) -> Iterator[str]:
-    """Input columns, then output columns, then the row's status and error."""
-    in_columns = list(input_file.meta.get("columns") or [])
+    """Input columns, then output columns, then the row's status and error. Nested input
+    records are flattened by their paths (docs/PLAN.md M7.10)."""
+    by_path = bool(input_file.meta.get("nested"))
+    in_columns = list(input_file.meta.get("paths" if by_path else "columns") or [])
     out_columns = output_columns(result)
     clash = set(in_columns) & set(out_columns)
     out_names = [f"{c}_out" if c in clash else c for c in out_columns]
@@ -349,8 +352,9 @@ def export_csv(
     writer.writerow([*in_columns, *out_names, "status", "error"])
     yield flush()
     for record, line in joined(storage, input_file, result):
+        values: dict[str, Any] = tree.flat_text(record) if by_path else record
         cells = [
-            *(_cell(record.get(c)) for c in in_columns),
+            *(_cell(values.get(c)) for c in in_columns),
             *(_cell(line.get(c)) for c in out_columns),
             line.get("_status") or "",
             line.get("_error") or "",

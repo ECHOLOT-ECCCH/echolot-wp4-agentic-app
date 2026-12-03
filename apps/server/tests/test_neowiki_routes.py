@@ -14,6 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
+from echolot_app import tree
 from echolot_app.db import FileKind, NeoWikiAccount, NeoWikiWriteback, Run, Script
 from echolot_app.neowiki.service import mark_interrupted
 from echolot_app.routers.files import store_upload
@@ -23,8 +24,11 @@ from echolot_app.state import AppState
 from .conftest import Workspace, upload
 from .neowiki_fake import (
     BAROJA,
+    BAROJA_NAME,
     BASE,
+    GENDER,
     PASSWORD,
+    SPAIN,
     UNAMUNO,
     USER,
     FakeNeoWiki,
@@ -220,40 +224,64 @@ async def test_schemas_and_their_properties(client: httpx.AsyncClient, wiki: Fak
 # -- import ---------------------------------------------------------------------------------------
 
 
-async def test_import_reads_subjects_as_plain_text(
+async def test_import_reads_subjects_as_trees(
     client: httpx.AsyncClient, wiki: FakeNeoWiki, workspace: Workspace
 ) -> None:
     await sign_up(client)
     file = await import_persons(client, workspace.id)
-    origin = file["meta"]["neowiki"]
-    assert file["kind"] == "input" and file["meta"]["record_count"] == 2
+    meta, origin = file["meta"], file["meta"]["neowiki"]
+    assert file["kind"] == "input" and meta["record_count"] == 2
     assert (origin["schema"], origin["wiki"], origin["count"], origin["complete"]) == (
         "Person",
         BASE,
         2,
         True,
     )
+    assert origin["records"] == "tree"
+    assert origin["subject_url"] == RECORD + "{id}"
+    assert sorted(origin["schemas"]) == ["Name", "Person", "Statement"]
     assert origin["check"] == {
         "records_wanting": 1,
         "violations": [
             {"property": "Equivalent", "code": "required", "severity": "warning", "records": 1}
         ],
     }
-    # the table's columns: plain text, without the write-back's bookkeeping
-    assert file["meta"]["columns"] == ["Label", "Name", "Equivalent", "Statement", "NeoWiki record"]
-    assert file["meta"]["hidden_columns"] == ["_neowiki"]
+    # the record's fields, without the write-back's bookkeeping, and where its values sit
+    assert meta["columns"] == ["Label", "Name", "Equivalent", "Statement", "NeoWiki record"]
+    assert meta["hidden_columns"] == ["_neowiki"]
+    assert meta["nested"] is True
+    assert meta["paths"] == ["Label", "Name", "Equivalent", "Statement", "NeoWiki record"]
+    # the record's own values first in the list: where reconciliation's URIs go
+    assert meta["list_columns"] == ["Equivalent", "Name", "Statement"]
     unamuno, baroja = await records(client, workspace.id, file["id"])
     assert unamuno["Label"] == "Miguel de Unamuno"
     assert unamuno["Equivalent"] == "http://www.wikidata.org/entity/Q185085"
     assert unamuno["NeoWiki record"] == f"{RECORD}{UNAMUNO}"
-    assert (baroja["Name"], baroja["Statement"]) == ("Pío Baroja", "Spanish novelist.")
+    # parts are nested records, each with its own bookkeeping
+    assert baroja["Name"] == [
+        {
+            "Name": "Pío Baroja",
+            "_neowiki": {
+                "subject": BAROJA_NAME,
+                "schema": "Name",
+                "statements": {"Name": ["Pío Baroja"]},
+            },
+        }
+    ]
+    assert tree.flat_text(baroja)["Statement"] == "Spanish novelist."
     assert baroja["NeoWiki record"] == f"{RECORD}{BAROJA}"
-    assert baroja["_neowiki"]["subject"] == BAROJA
-    assert baroja["_neowiki"]["page_title"] == "Pío Baroja"
-    assert baroja["_neowiki"]["statements"] == {}  # what the write-back compares with
+    hidden = baroja["_neowiki"]
+    assert (hidden["subject"], hidden["schema"], hidden["page_title"]) == (
+        BAROJA,
+        "Person",
+        "Pío Baroja",
+    )
+    # the record's Statements as read, links included: what the write-back compares with
+    assert [r["target"] for r in hidden["statements"]["Name"]] == [BAROJA_NAME]
+    assert set(hidden["statements"]) == {"Name", "Statement"}
 
 
-async def test_import_names_deeper_values_by_their_path(
+async def test_import_nests_deeper_parts_and_names_values_by_their_path(
     client: httpx.AsyncClient, wiki: FakeNeoWiki, workspace: Workspace
 ) -> None:
     wiki.add_schema(
@@ -287,7 +315,10 @@ async def test_import_names_deeper_values_by_their_path(
             "label": "Jorge Oteiza",
             "schema": "Person",
             "statements": {
-                "Name": {"propertyType": "relation", "value": [{"target": "sJorgeNameAbc12"}]},
+                "Name": {
+                    "propertyType": "relation",
+                    "value": [{"target": "sJorgeNameAbc12"}, {"target": "sJorgeNameAbc13"}],
+                },
                 "Birth": {"propertyType": "relation", "value": [{"target": "sJorgeBirthAbc1"}]},
                 "Member of Group": {
                     "propertyType": "relation",
@@ -299,8 +330,14 @@ async def test_import_names_deeper_values_by_their_path(
             "id": "sJorgeNameAbc12",
             "schema": "Name",
             "host": "sJorgePerson123",
+            "statements": {"Name": {"propertyType": "text", "value": ["Jorge Oteiza"]}},
+        },
+        {
+            "id": "sJorgeNameAbc13",
+            "schema": "Name",
+            "host": "sJorgePerson123",
             "statements": {
-                "Name": {"propertyType": "text", "value": ["Jorge Oteiza", "Jorge Oteiza Enbil"]}
+                "Name": {"propertyType": "text", "value": ["Jorge Oteiza Enbil", "Oteiza"]}
             },
         },
         {
@@ -323,9 +360,23 @@ async def test_import_names_deeper_values_by_their_path(
     oteiza = next(
         r for r in await records(client, workspace.id, file["id"]) if r["Label"] == "Jorge Oteiza"
     )
-    assert oteiza["Name"] == "Jorge Oteiza; Jorge Oteiza Enbil"
-    assert oteiza["Birth · Timespan · Start"] == "1908-10-21"
-    assert oteiza["Member of Group"] == "Real Sociedad Bascongada"  # its label, not its ID
+    # two Names are two parts; a part's several values are one text
+    assert [n["Name"] for n in oteiza["Name"]] == ["Jorge Oteiza", "Jorge Oteiza Enbil; Oteiza"]
+    assert oteiza["Birth"][0]["Timespan"][0]["Start"] == "1908-10-21"
+    assert oteiza["Birth"][0]["Timespan"][0]["_neowiki"]["subject"] == "sJorgeSpanAbc12"
+    group = oteiza["Member of Group"][0]
+    assert group["Label"] == "Real Sociedad Bascongada"  # its label, not its ID
+    assert group["_neowiki"] == {
+        "subject": "sBascongadaGrp1",
+        "schema": "Organization",
+        "link": True,
+    }
+    # the paths a flat table would give the values
+    flat = tree.flat_text(oteiza)
+    assert flat["Name"] == "Jorge Oteiza; Jorge Oteiza Enbil; Oteiza"
+    assert flat["Birth · Timespan · Start"] == "1908-10-21"
+    assert flat["Member of Group"] == "Real Sociedad Bascongada"
+    assert "Birth · Timespan · Start" in file["meta"]["paths"]
 
 
 async def test_import_reads_the_records_it_links_to_one_step_away(
@@ -335,7 +386,7 @@ async def test_import_reads_the_records_it_links_to_one_step_away(
     use(state, linked)
     await sign_up(client)
     file = await import_persons(client, workspace.id)
-    assert file["meta"]["columns"] == [
+    assert file["meta"]["paths"] == [
         "Label",
         "Name",
         "Equivalent",
@@ -352,17 +403,23 @@ async def test_import_reads_the_records_it_links_to_one_step_away(
     assert origin["linked"] == {"read": 2, "unreadable": 0, "unused_paths": []}
     unamuno, baroja = await records(client, workspace.id, file["id"])
     male = "http://www.wikidata.org/entity/Q6581097"
-    assert (baroja["Gender"], baroja["Gender · URL"], unamuno["Gender · URL"]) == (
-        "male",
-        male,
-        male,
-    )
-    assert baroja["Birth · Location of Birth"] == "San Sebastián"
-    assert baroja["Birth · Location of Birth · Equivalent"] == (
-        "http://www.wikidata.org/entity/Q10313"
+    assert baroja["Gender"] == [
+        {
+            "Label": "male",
+            "URL": male,
+            "_neowiki": {"subject": GENDER, "schema": "Gender Types", "link": True},
+        }
+    ]
+    assert tree.flat_text(unamuno)["Gender · URL"] == male
+    place = baroja["Birth"][0]["Location of Birth"][0]
+    assert (place["Label"], place["Equivalent"]) == (
+        "San Sebastián",
+        "http://www.wikidata.org/entity/Q10313",
     )
     # one step only: San Sebastián's own link keeps its label
-    assert baroja["Birth · Location of Birth · Located in"] == "Spain"
+    assert place["Located in"] == [
+        {"Label": "Spain", "_neowiki": {"subject": SPAIN, "schema": "Place", "link": True}}
+    ]
     # each linked record is read once, with its parts and its links' labels: no label lookups
     reads = [r.url.params.get("expand") for r in linked.requests if "/subject/" in r.url.path]
     assert reads == ["page|relations", "page|relations"]
@@ -375,9 +432,16 @@ async def test_import_reads_the_linked_records_chosen(
     await sign_up(client)
     labels_only = await import_persons(client, workspace.id, follow=[])
     assert labels_only["meta"]["neowiki"]["follow"] == []
-    assert "Gender · URL" not in labels_only["meta"]["columns"]
+    assert "Gender · URL" not in labels_only["meta"]["paths"]
     _, baroja = await records(client, workspace.id, labels_only["id"])
-    assert (baroja["Gender"], baroja["Birth · Location of Birth"]) == ("male", "San Sebastián")
+    flat = tree.flat_text(baroja)
+    assert (flat["Gender"], flat["Birth · Location of Birth"]) == ("male", "San Sebastián")
+    # a label read on its own still says which record it is
+    assert baroja["Gender"][0]["_neowiki"] == {
+        "subject": GENDER,
+        "schema": "Gender Types",
+        "link": True,
+    }
 
     deeper = await import_persons(
         client, workspace.id, follow=["Birth > Location of Birth > Located in", "Nickname"]
@@ -386,14 +450,13 @@ async def test_import_reads_the_linked_records_chosen(
     assert origin["follow"] == ["Birth · Location of Birth · Located in", "Nickname"]
     assert origin["linked"] == {"read": 2, "unreadable": 0, "unused_paths": ["Nickname"]}
     _, baroja = await records(client, workspace.id, deeper["id"])
+    flat = tree.flat_text(baroja)
     # the path's links are read, each in its round; Gender, not chosen, keeps its label
-    assert baroja["Birth · Location of Birth · Equivalent"] == (
-        "http://www.wikidata.org/entity/Q10313"
-    )
-    assert baroja["Birth · Location of Birth · Located in · Equivalent"] == (
+    assert flat["Birth · Location of Birth · Equivalent"] == "http://www.wikidata.org/entity/Q10313"
+    assert flat["Birth · Location of Birth · Located in · Equivalent"] == (
         "http://www.wikidata.org/entity/Q29"
     )
-    assert baroja["Gender"] == "male" and "Gender · URL" not in baroja
+    assert flat["Gender"] == "male" and "Gender · URL" not in flat
 
 
 async def test_a_linked_record_neowiki_does_not_give_keeps_its_id(
@@ -407,7 +470,35 @@ async def test_a_linked_record_neowiki_does_not_give_keeps_its_id(
     file = await import_persons(client, workspace.id)
     assert file["meta"]["neowiki"]["linked"] == {"read": 2, "unreadable": 1, "unused_paths": []}
     unamuno, _ = await records(client, workspace.id, file["id"])
-    assert unamuno["Statement"] == gone
+    assert unamuno["Statement"] == [
+        {"Label": gone, "_neowiki": {"subject": gone, "link": True, "unreadable": True}}
+    ]
+
+
+async def test_a_run_over_trees_shows_each_record_by_its_label_and_chosen_fields(
+    client: httpx.AsyncClient, state: AppState, workspace: Workspace
+) -> None:
+    use(state, linked_wiki())
+    await sign_up(client)
+    file = await import_persons(client, workspace.id)
+    rows = await subject_rows(client, workspace.id, file["id"])
+    run_id = await finished_run(state, workspace.id, file["id"], {rows[BAROJA]: {"qid": "Q1"}})
+    base = f"/api/workspaces/{workspace.id}"
+    chosen = await client.put(
+        f"{base}/files/{file['id']}/list-columns", json={"columns": ["Gender · URL"]}
+    )
+    assert chosen.status_code == 200
+    page = (await client.get(f"{base}/runs/{run_id}/rows")).json()
+    assert page["input_columns"] == ["Label", "Gender · URL"]
+    assert page["rows"][0]["input"] == {
+        "Label": "Pío Baroja",
+        "Gender · URL": "http://www.wikidata.org/entity/Q6581097",
+    }
+    # the export flattens each record by every path
+    export = await client.get(f"{base}/runs/{run_id}/export")
+    header, baroja = export.text.splitlines()
+    assert header.startswith("Label,Name,Equivalent,Statement,Gender,Gender · URL,Birth · Location")
+    assert "San Sebastián" in baroja and "_neowiki" not in export.text
 
 
 async def test_import_limits_and_refusals(

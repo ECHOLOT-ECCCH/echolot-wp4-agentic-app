@@ -64,6 +64,13 @@ class RecordsPage(BaseModel):
     records: list[RecordOut]
 
 
+class ListColumnsIn(BaseModel):
+    """The fields a list of nested records shows after each record's label (docs/PLAN.md
+    M7.10), by path."""
+
+    columns: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(max_length=50)
+
+
 class ConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
 

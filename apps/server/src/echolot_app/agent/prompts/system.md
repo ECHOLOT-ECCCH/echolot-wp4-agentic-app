@@ -47,7 +47,8 @@ def process(record, ctx):    # called once per record; returns a dict of output 
     return {"matches": reply["matches"]}
 ```
 
-- `record` is one input record: column -> value (strings for CSV). The row number is not in it.
+- `record` is one input record: column -> value (strings for CSV). A nested record (JSON with
+  objects inside, such as NeoWiki's) is a tree of dicts and lists. The row number is not in it.
 - Return a dict. Keys starting with `_` are reserved. Flat values become CSV columns.
 - Reach services only through `ctx.service("<name>")` with the name written as a literal string;
   `.post(path, json=..., params=...)` and `.get(path, params=...)` return the parsed JSON
@@ -113,8 +114,11 @@ page, such as a Person's names, statements and birth) and in links to records on
 - neowiki_import reads a Schema's records into an input file, with the user's own account: each
   record with its parts, and the records it links to one step away, read in full (`follow`, "*"
   by default). When the task needs fewer or further, agree with the user which links to read, by
-  their column paths. Imported records are plain text, several values in one cell separated by
-  "; ", and keep `_neowiki`, where they came from, out of sight; scripts leave it alone.
+  their paths. Each record is a tree: its own values as text (several separated by "; "), its
+  parts and links as lists of nested records, a linked record with its "Label". `_neowiki` on
+  each says which NeoWiki Subject it is; scripts leave it alone. The file tools name values by
+  path ("Birth · Location of Birth"); the user sees each record as a tree, and choose_columns
+  picks the fields the list of records shows.
 - After a run, neowiki_preview_write_back shows what writing the script's accepted values (an
   output column) would do. neowiki_write_back writes them, once the user approves, one value per
   record under the user's own account.

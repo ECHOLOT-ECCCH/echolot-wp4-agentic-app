@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PreviewHost } from '@/features/preview/PreviewHost'
@@ -144,5 +144,117 @@ describe('PreviewHost: a file from NeoWiki', () => {
     renderWithProviders(<PreviewHost workspaceId="w1" />)
     expect(await screen.findByText('Name 0')).toBeInTheDocument()
     expect(screen.queryByTestId('neowiki-banner')).not.toBeInTheDocument()
+  })
+})
+
+describe('PreviewHost: records that hold records', () => {
+  const baroja = {
+    Label: 'Pío Baroja',
+    Equivalent: 'http://www.wikidata.org/entity/Q220980',
+    Name: [{ Name: 'Pío Baroja y Nessi', _neowiki: { subject: 'sName', schema: 'Name' } }],
+    Identifier: [
+      { Type: 'VIAF', Value: '71394592', _neowiki: { subject: 'sId1' } },
+      { Type: 'GND', Value: '118652508', _neowiki: { subject: 'sId2' } },
+    ],
+    Gender: [
+      {
+        Label: 'male',
+        URL: 'http://www.wikidata.org/entity/Q6581097',
+        _neowiki: { subject: 'sMale', schema: 'Gender Types', link: true },
+      },
+    ],
+    'NeoWiki record': 'https://wiki.example.org/wiki/Special:Subject/sBaroja',
+    _neowiki: { subject: 'sBaroja', schema: 'Person' },
+  }
+  const trees = {
+    ...file,
+    id: 'f3',
+    name: 'neowiki-person.jsonl',
+    mime: 'application/x-ndjson',
+    meta: {
+      format: 'jsonl',
+      record_count: 1,
+      columns: ['Label', 'Name', 'Equivalent', 'Identifier', 'Gender', 'NeoWiki record'],
+      nested: true,
+      paths: [
+        'Label',
+        'Name',
+        'Equivalent',
+        'Identifier · Type',
+        'Identifier · Value',
+        'Gender',
+        'Gender · URL',
+        'NeoWiki record',
+      ],
+      list_columns: ['Equivalent', 'Gender'],
+      neowiki: {
+        wiki: 'https://wiki.example.org',
+        schema: 'Person',
+        account: 'Ana@bot',
+        imported_at: '2026-12-03T10:00:00+00:00',
+        count: 1,
+        complete: true,
+        records: 'tree',
+        subject_url: 'https://wiki.example.org/wiki/Special:Subject/{id}',
+      },
+    },
+  }
+
+  function show(row?: number) {
+    const { calls } = mockApi([
+      {
+        path: '/api/workspaces/w1/files/f3/records?offset=0',
+        body: { total: 1, offset: 0, columns: [], records: [{ row: 0, record: baroja }] },
+      },
+      {
+        method: 'PUT',
+        path: '/api/workspaces/w1/files/f3/list-columns',
+        body: { ...trees, meta: { ...trees.meta, list_columns: ['Equivalent'] } },
+      },
+      { path: '/api/workspaces/w1/files', body: [file, trees] },
+    ])
+    act(() => usePreview.getState().openFile('f3', row))
+    renderWithProviders(<PreviewHost workspaceId="w1" />)
+    return calls
+  }
+
+  it('lists the records by their label and the chosen fields', async () => {
+    show()
+    expect(await screen.findByRole('columnheader', { name: 'Gender' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Equivalent' })).toBeInTheDocument()
+    expect(await screen.findByRole('cell', { name: 'male' })).toBeInTheDocument()
+    expect(screen.getByText('Pick a record above to see it whole.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('cell', { name: 'Pío Baroja' }))
+    expect(usePreview.getState().target).toEqual({ kind: 'file', fileId: 'f3', row: 0 })
+  })
+
+  it('stores the fields the list shows, in the order of the paths', async () => {
+    const calls = show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Fields' }))
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Name' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const put = calls.find((c) => c.method === 'PUT')
+    expect(put?.body).toEqual({ columns: ['Name', 'Equivalent', 'Gender'] })
+  })
+
+  it('shows the selected record as a tree: parts with their fields, links by name', async () => {
+    show(0)
+    const tree = await screen.findByTestId('record-tree')
+    expect(tree).toHaveTextContent('Pío Baroja y Nessi')
+    expect(screen.getAllByTestId('record-part')).toHaveLength(2)
+    expect(tree).toHaveTextContent('VIAF')
+    expect(tree).not.toHaveTextContent('sBaroja')
+    expect(screen.getByRole('link', { name: 'NeoWiki record' })).toHaveAttribute(
+      'href',
+      'https://wiki.example.org/wiki/Special:Subject/sBaroja',
+    )
+    expect(screen.getByRole('link', { name: 'male in NeoWiki' })).toHaveAttribute(
+      'href',
+      'https://wiki.example.org/wiki/Special:Subject/sMale',
+    )
+    // a linked record read in full opens in place
+    expect(tree).not.toHaveTextContent('Q6581097')
+    fireEvent.click(screen.getByRole('button', { name: 'male' }))
+    expect(tree).toHaveTextContent('Q6581097')
   })
 })

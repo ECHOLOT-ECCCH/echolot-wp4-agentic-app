@@ -45,10 +45,10 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.10, records as trees and the record view, then M7.11 to M7.13, the mapping that
-  writes any field of a record (owner, 2026-12-03; section 12h, DECISIONS 2026-12-03 "Records as
-  trees, and a mapping that writes any field"). M7.8, the owner's acceptance of the round trip,
-  follows them. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
+- Next task: M7.11, the mapping and the write-back by it, then M7.12 and M7.13, links and parts
+  (owner, 2026-12-03; section 12h, DECISIONS 2026-12-03 "Records as trees, and a mapping that
+  writes any field"; M7.10, records as trees and the record view, done). M7.8, the owner's
+  acceptance of the round trip, follows them. M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
   sample takes 5.7 s, 200 records 53 s. Finding for the owner: ECHOLOT returned no candidate for
@@ -394,6 +394,7 @@ model.
 | `sample_records(file_id, n≤20, strategy=first\|random\|spread, offset=0)` | |
 | `search_records(file_id, query, column=None, limit≤20)` | case-insensitive substring |
 | `distinct_values(file_id, column, limit≤50)` | value and count |
+| `choose_columns(file_id, columns)` | the fields the list of a file of nested records shows after the label (M7.10; nested files are profiled, searched and counted by path) |
 | `task_read`, `task_update(markdown)` | the agreed description of the function |
 | `list_services`, `service_docs(name)` | from `services/*.md` |
 | `service_call(service, path, purpose, body=None, params=None, method=POST)` | **approval**; one request through the runner, the reply returned; card shows the service, method, path, query and body (2026-11-11) |
@@ -1061,7 +1062,7 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   Gender were added as test data; the 20 Persons arrived in 1.4 s with "Gender · URL" filled,
   each Gender Types record read once. Person's shape is 13 KB, ECHOLOT's largest 18 KB, of the
   24 KB a tool's answer may hold.)
-- [ ] M7.10 Records as trees, and the record view (owner, 2026-12-03: the record view replaces the
+- [x] M7.10 Records as trees, and the record view (owner, 2026-12-03: the record view replaces the
   table for NeoWiki's records; DECISIONS 2026-12-03 "Records as trees, and a mapping that writes
   any field"). An import writes each record as a tree: its own values as plain text, its parts and
   links as lists of nested records, each linked record with its `Label`, and `_neowiki` on every
@@ -1074,7 +1075,10 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   chosen fields; its CSV export flattens them by their paths. Acceptance: tests against the fake (a
   Person's Birth with its Location of Birth nested in it, two parts of one property as two nested
   records); the browser smoke check opens a record's tree; on the test wiki the 20 Persons arrive
-  as trees.
+  as trees. (Done 2026-12-03: `echolot_app/tree.py` and `apps/web/src/lib/tree.ts` share the rules
+  for paths; any JSON upload with objects inside is nested too. Through a local instance, the test
+  wiki's 20 Persons arrived as trees in 2.0 s, Gender read in full, each part with its ID and
+  Statements as read.)
 - [ ] M7.11 The mapping, and the write-back by it: values. `neowiki_mappings`, one per workspace in
   versions like the script; its view and editor in the middle pane ("Mapping" in the left pane,
   the ui-action `open_mapping`); the agent's `mapping_read` and `mapping_write`, each row checked
