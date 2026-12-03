@@ -6,11 +6,27 @@ What was added when, by commit, newest first. Each section names the branch the 
 API ([echolot-wp4-api-service](https://github.com/ECHOLOT-ECCCH/echolot-wp4-api-service)) keeps
 its own changelog.
 
+The history starts on 2026-12-03 with a fresh first commit (DECISIONS 2026-12-03): it holds
+exactly the files of the earlier repository's `main` at `d149363`, which is kept private as an
+archive. The hashes in the sections below the first commit are commits of that repository.
+
+## Branch `docs/fresh-start` (2026-12-03, through a pull request)
+
+| Commit | Date | What it adds | Where |
+|---|---|---|---|
+| (this commit) | 2026-12-03 | **A fresh start, the notes** (owner): where the history starts, in this changelog, CLAUDE.md, PLAN's status and DECISIONS; the hashes of `594a228`, `0d77a63` and `2bfcf5c` filled in below | `CHANGELOG.md`, `CLAUDE.md`, `docs/PLAN.md`, `docs/DECISIONS.md` |
+
+## The first commit (2026-12-03, pushed directly to the new repository)
+
+| Commit | Date | What it adds | Where |
+|---|---|---|---|
+| `2f26ee8` | 2026-12-03 | **A fresh start** (owner): the files of the earlier repository's `main` at `d149363`, without its history; pzajec named as co-author (DECISIONS 2026-12-03) | all files |
+
 ## Branch `docs/no-deployment-details` (2026-12-02, through a pull request)
 
 | Commit | Date | What it adds | Where |
 |---|---|---|---|
-| (this commit) | 2026-12-02 | **No deployment details in the repository** (owner): the deployments table and the rows that recorded a deployment taken out of this changelog, the deployment records out of PLAN and DECISIONS, the host-specific examples made generic; deployments are no longer recorded here | `CLAUDE.md`, `CHANGELOG.md`, `README.md`, `docs/`, `deploy/README.md`, `deploy/.env.example`, a comment in `schemas.py` |
+| `594a228` | 2026-12-02 | **No deployment details in the repository** (owner): the deployments table and the rows that recorded a deployment taken out of this changelog, the deployment records out of PLAN and DECISIONS, the host-specific examples made generic; deployments are no longer recorded here | `CLAUDE.md`, `CHANGELOG.md`, `README.md`, `docs/`, `deploy/README.md`, `deploy/.env.example`, a comment in `schemas.py` |
 
 ## Branch `fix/confirm-password` (merged into `main` on 2026-12-02 as `3015f8f`, pull request #8)
 
@@ -60,7 +76,7 @@ Goes with ECHOLOT's branch `feat/caller-keys`, which takes the keys per request.
 
 | Commit | Date | What it adds | Where |
 |---|---|---|---|
-| (this commit) | 2026-11-27 | Work reaches `main` only through pull requests that the owner merges with a merge commit; nobody pushes to `main` | `CLAUDE.md`, `docs/DECISIONS.md`, `CHANGELOG.md` |
+| `0d77a63` | 2026-11-27 | Work reaches `main` only through pull requests that the owner merges with a merge commit; nobody pushes to `main` | `CLAUDE.md`, `docs/DECISIONS.md`, `CHANGELOG.md` |
 
 ## Branch `feat/registration` (fast-forwarded into `main` on 2026-11-27)
 
@@ -72,7 +88,7 @@ Goes with ECHOLOT's branch `feat/caller-keys`, which takes the keys per request.
 
 | Commit | Date | What it adds | Where |
 |---|---|---|---|
-| (this commit) | 2026-11-25 | The branch marked as merged into `main`, and the hashes filled in | `CHANGELOG.md`, `docs/PLAN.md` |
+| `2bfcf5c` | 2026-11-25 | The branch marked as merged into `main`, and the hashes filled in | `CHANGELOG.md`, `docs/PLAN.md` |
 | `2f4ca6a` | 2026-11-25 | Full runs at ACDH through GitHub repositories: the owner's direction, a proposal to settle with ACDH, and what is open | `docs/DECISIONS.md`, `docs/PLAN.md` |
 | `0c0c94e` | 2026-11-25 | The local install builds the images first, tries a failed build once more (a download timed out in the first run on Linux) and says why it stopped; the README lists the keys a user adds and where; M4.4 checked on Linux and done | `install.sh`, `README.md`, `docs/PLAN.md` |
 | `f62ae7e` | 2026-11-24 | **Local install with one command (M4.4):** `./install.sh` builds and starts the whole stack on one computer, ECHOLOT's API included, on http://localhost:8080 for that computer only; it makes the settings and keys (`deploy/local/`, never overwritten), fetches the ULAN table so that `rule_based` needs no key, creates the first account and checks that runs and ECHOLOT work | `install.sh`, `deploy/docker-compose.echolot.yml`, `README.md`, `deploy/README.md`, `docs/PLAN.md`, `docs/DECISIONS.md` |
