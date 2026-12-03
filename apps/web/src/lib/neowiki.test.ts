@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   botPasswordsUrl,
   countsText,
+  defaultColumn,
   defaultProperty,
   defaultTemplate,
   ENTITY_TEMPLATE,
@@ -38,11 +39,18 @@ describe('neowiki helpers', () => {
     expect(defaultProperty([])).toBe('')
   })
 
-  it('puts a decision into a url property as a Wikidata URI, anything else as it is', () => {
-    expect(defaultTemplate('decision', 'url')).toBe(ENTITY_TEMPLATE)
-    expect(ENTITY_TEMPLATE).toBe('http://www.wikidata.org/entity/{qid}')
-    expect(defaultTemplate('decision', 'text')).toBe('{value}')
-    expect(defaultTemplate('column', 'url')).toBe('{value}')
+  it('takes the values from the first column of QIDs, else the first column', () => {
+    expect(defaultColumn(['verdict', 'top_qid', 'qid2'])).toBe('top_qid')
+    expect(defaultColumn(['name', 'Wikidata_QID'])).toBe('Wikidata_QID')
+    expect(defaultColumn(['verdict', 'score'])).toBe('verdict')
+    expect(defaultColumn([])).toBe('')
+  })
+
+  it('puts a QID into a url property as a Wikidata URI, anything else as it is', () => {
+    expect(ENTITY_TEMPLATE).toBe('http://www.wikidata.org/entity/{value}')
+    expect(defaultTemplate('top_qid', 'url')).toBe(ENTITY_TEMPLATE)
+    expect(defaultTemplate('top_qid', 'text')).toBe('{value}')
+    expect(defaultTemplate('verdict', 'url')).toBe('{value}')
   })
 
   it('names the outcomes in a fixed order', () => {

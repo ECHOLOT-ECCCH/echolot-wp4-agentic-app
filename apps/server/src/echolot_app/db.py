@@ -292,17 +292,6 @@ class Run(IdMixin, CreatedAtMixin, Base):
     keys_sent_at: Mapped[datetime | None] = mapped_column()  # the runner fetches them once (7.3)
 
 
-class RunDecision(Base):
-    __tablename__ = "run_decisions"
-
-    run_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
-    )
-    row: Mapped[int] = mapped_column(Integer, primary_key=True)
-    value: Mapped[dict[str, Any]] = mapped_column(default=dict)
-    decided_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
-
-
 class NeoWikiWriteback(IdMixin, CreatedAtMixin, Base):
     """A run's values written to NeoWiki (docs/PLAN.md M7.5), one Statement per Subject, under
     the account of the user who started it. ``counts`` holds the rows per outcome."""

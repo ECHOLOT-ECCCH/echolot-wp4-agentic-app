@@ -11,8 +11,11 @@ import type {
 /** The property types a write-back can set (the server's WRITABLE_TYPES). */
 export const WRITABLE_TYPES = ['url', 'text', 'select', 'date', 'number']
 
-/** Where a reviewer's decision goes in a url property: the Wikidata entity's URI. */
-export const ENTITY_TEMPLATE = 'http://www.wikidata.org/entity/{qid}'
+/** A QID in a url property such as Equivalent: the Wikidata entity's URI. */
+export const ENTITY_TEMPLATE = 'http://www.wikidata.org/entity/{value}'
+
+/** An output column whose name says it holds QIDs: "qid", "top_qid", "wikidata_QID". */
+const QID_COLUMN = /qid/i
 
 export const MAX_IMPORT = 5000
 
@@ -61,8 +64,14 @@ export function defaultProperty(properties: WritableProperty[]): string {
   return (properties.find((p) => p.type === 'url') ?? properties[0])?.name ?? ''
 }
 
-export function defaultTemplate(source: 'decision' | 'column', type: string): string {
-  return source === 'decision' && type === 'url' ? ENTITY_TEMPLATE : '{value}'
+/** Where the values come from: the first output column holding QIDs, else the first one. */
+export function defaultColumn(outputColumns: string[]): string {
+  return outputColumns.find((c) => QID_COLUMN.test(c)) ?? outputColumns[0] ?? ''
+}
+
+/** The column's value as it is, or a QID column's as a Wikidata URI in a url property. */
+export function defaultTemplate(column: string, type: string): string {
+  return type === 'url' && QID_COLUMN.test(column) ? ENTITY_TEMPLATE : '{value}'
 }
 
 /** Where a user makes the bot password the app signs in with. */

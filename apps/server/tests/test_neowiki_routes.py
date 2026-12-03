@@ -14,7 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from echolot_app.db import FileKind, NeoWikiAccount, NeoWikiWriteback, Run, RunDecision, Script
+from echolot_app.db import FileKind, NeoWikiAccount, NeoWikiWriteback, Run, Script
 from echolot_app.neowiki.service import mark_interrupted
 from echolot_app.routers.files import store_upload
 from echolot_app.settings import Settings
@@ -23,9 +23,9 @@ from echolot_app.state import AppState
 from .conftest import Workspace, upload
 from .neowiki_fake import BAROJA, BASE, PASSWORD, UNAMUNO, USER, FakeNeoWiki, person_wiki
 
-ENTITY = "http://www.wikidata.org/entity/{qid}"
+ENTITY = "http://www.wikidata.org/entity/{value}"
 RECORD = "https://wiki.example.org/wiki/Special:Subject/"  # the fake's own address form
-EQUIVALENT = {"property": "Equivalent", "source": "decision", "template": ENTITY}
+EQUIVALENT = {"property": "Equivalent", "column": "qid", "template": ENTITY}
 
 
 @pytest.fixture
@@ -73,6 +73,10 @@ async def records(client: httpx.AsyncClient, wid: uuid.UUID, fid: str) -> list[d
     return [r["record"] for r in page.json()["records"]]
 
 
+async def subject_rows(client: httpx.AsyncClient, wid: uuid.UUID, fid: str) -> dict[str, int]:
+    return {r["_neowiki"]["subject"]: i for i, r in enumerate(await records(client, wid, fid))}
+
+
 async def _chunks(body: bytes) -> AsyncIterator[bytes]:
     yield body
 
@@ -82,10 +86,9 @@ async def finished_run(
     wid: uuid.UUID,
     input_file_id: str,
     outputs: dict[int, dict[str, Any]],
-    decisions: dict[int, str | None] | None = None,
 ) -> uuid.UUID:
-    """A run over the file that has ended with these outputs per row, and the reviewer's
-    decisions (a QID, or None for "none of these")."""
+    """A run over the file that has ended with these outputs per row: the script's accepted
+    value in "qid", say, as an agreed rule decided it."""
     lines = "".join(
         json.dumps({"_row": row, "_status": "ok", "_error": None, "_ms": 5, **out}) + "\n"
         for row, out in outputs.items()
@@ -120,9 +123,6 @@ async def finished_run(
             result_file_id=result.id,
         )
         db.add(run)
-        await db.flush()
-        for row, qid in (decisions or {}).items():
-            db.add(RunDecision(run_id=run.id, row=row, value={"qid": qid}))
         await db.commit()
         return run.id
 
@@ -336,21 +336,17 @@ async def test_import_limits_and_refusals(
 # -- write-back -----------------------------------------------------------------------------------
 
 
-async def test_a_write_back_writes_the_decided_values_once(
+async def test_a_write_back_writes_the_accepted_values_once(
     client: httpx.AsyncClient, state: AppState, wiki: FakeNeoWiki, workspace: Workspace
 ) -> None:
     await sign_up(client)
     file = await import_persons(client, workspace.id)
-    rows = {
-        r["_neowiki"]["subject"]: i
-        for i, r in enumerate(await records(client, workspace.id, file["id"]))
-    }
+    rows = await subject_rows(client, workspace.id, file["id"])
     run_id = await finished_run(
         state,
         workspace.id,
         file["id"],
-        {0: {"top_qid": "Q185085"}, 1: {"top_qid": "Q220980"}},
-        decisions={rows[BAROJA]: "Q220980", rows[UNAMUNO]: "Q185085"},
+        {rows[BAROJA]: {"qid": "Q220980"}, rows[UNAMUNO]: {"qid": "Q185085"}},
     )
     base = f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki"
 
@@ -372,6 +368,7 @@ async def test_a_write_back_writes_the_decided_values_once(
         "value": ["http://www.wikidata.org/entity/Q220980"],
     }
     assert write["comment"].startswith("ECHOLOT workbench: Equivalent from run ")
+    assert write["comment"].endswith(", column qid")
     lines = {
         line["subject"]: line for line in await report(client, workspace.id, done["report_file_id"])
     }
@@ -389,68 +386,38 @@ async def test_a_write_back_leaves_what_it_should_not_write(
 ) -> None:
     await sign_up(client)
     file = await import_persons(client, workspace.id)
-    rows = {
-        r["_neowiki"]["subject"]: i
-        for i, r in enumerate(await records(client, workspace.id, file["id"]))
-    }
-    outputs = {0: {"top_qid": "Q1"}, 1: {"top_qid": "Q2"}}
+    rows = await subject_rows(client, workspace.id, file["id"])
 
-    undecided = await finished_run(state, workspace.id, file["id"], outputs)
-    counts = (
-        await client.post(
-            f"/api/workspaces/{workspace.id}/runs/{undecided}/neowiki/preview", json=EQUIVALENT
+    def preview_of(run_id: uuid.UUID, mapping: dict[str, Any]) -> Any:
+        return client.post(
+            f"/api/workspaces/{workspace.id}/runs/{run_id}/neowiki/preview", json=mapping
         )
-    ).json()["counts"]
-    assert counts == {"no_value": 2}
 
-    other = await finished_run(
+    # the rule accepted nothing for Baroja; Unamuno already has another link in NeoWiki
+    run_id = await finished_run(
         state,
         workspace.id,
         file["id"],
-        outputs,
-        decisions={rows[BAROJA]: None, rows[UNAMUNO]: "Q1"},
+        {rows[BAROJA]: {"qid": None, "why": "no candidate"}, rows[UNAMUNO]: {"qid": "Q1"}},
     )
-    preview = (
-        await client.post(
-            f"/api/workspaces/{workspace.id}/runs/{other}/neowiki/preview", json=EQUIVALENT
-        )
-    ).json()
+    preview = (await preview_of(run_id, EQUIVALENT)).json()
     assert preview["counts"] == {"no_value": 1, "different": 1}
     reasons = {e["subject"]: e["reason"] for e in preview["examples"]}
-    assert reasons[BAROJA] == "decided: none of these"
+    assert reasons[BAROJA] == "no single value in qid"
     assert reasons[UNAMUNO] == "NeoWiki has http://www.wikidata.org/entity/Q185085"
 
-    # a QID alone is not a URL: refused for Baroja, whose Equivalent is empty; Unamuno's holds
-    # another value, so it is "different" before any check
-    bare = {**EQUIVALENT, "template": "{qid}"}
-    decided = await finished_run(
-        state,
-        workspace.id,
-        file["id"],
-        outputs,
-        decisions={rows[BAROJA]: "Q1", rows[UNAMUNO]: "Q1"},
-    )
-    refused = (
-        await client.post(
-            f"/api/workspaces/{workspace.id}/runs/{decided}/neowiki/preview", json=bare
-        )
-    ).json()
-    assert refused["counts"] == {"different": 1, "refused": 1}
+    # a QID alone is not a URL: refused by the Schema's rules
+    bare = await finished_run(state, workspace.id, file["id"], {rows[BAROJA]: {"qid": "Q1"}})
+    refused = (await preview_of(bare, {**EQUIVALENT, "template": "{value}"})).json()
+    assert refused["counts"] == {"refused": 1}  # the run has a result for Baroja only
     why = {e["outcome"]: e["reason"] for e in refused["examples"]}
     assert why["refused"] == "the Schema's rules: invalid-url"
 
-    from_column = {
-        "property": "Equivalent",
-        "source": "column",
-        "column": "top_qid",
-        "template": ENTITY,
-    }
-    by_column = (
-        await client.post(
-            f"/api/workspaces/{workspace.id}/runs/{other}/neowiki/preview", json=from_column
-        )
-    ).json()
-    assert by_column["counts"] == {"write": 1, "different": 1}
+    # a template without {value}, and a column the run does not have
+    no_slot = await preview_of(bare, {**EQUIVALENT, "template": "http://example.org/"})
+    assert no_slot.status_code == 409 and "{value}" in no_slot.json()["detail"]
+    other = (await preview_of(bare, {**EQUIVALENT, "column": "qid_maybe"})).json()
+    assert other["counts"] == {"no_value": 1}
 
 
 async def test_an_edit_in_between_is_a_conflict_and_the_dry_run_has_the_last_word(
@@ -477,27 +444,20 @@ async def test_an_edit_in_between_is_a_conflict_and_the_dry_run_has_the_last_wor
     use(state, strict)
     await sign_up(client)
     file = await import_persons(client, workspace.id)
-    rows = {
-        r["_neowiki"]["subject"]: i
-        for i, r in enumerate(await records(client, workspace.id, file["id"]))
-    }
-    run_id = await finished_run(
-        state, workspace.id, file["id"], {0: {}, 1: {}}, decisions={rows[BAROJA]: "Q220980"}
-    )
+    rows = await subject_rows(client, workspace.id, file["id"])
+    run_id = await finished_run(state, workspace.id, file["id"], {rows[BAROJA]: {"qid": "Q220980"}})
     _, baroja = strict.find(BAROJA) or (0, {})
     baroja["statements"]["Equivalent"] = {
         "propertyType": "url",
         "value": ["https://example.org/someone"],
     }
     done = await write_back(client, state, workspace.id, run_id, EQUIVALENT)
-    assert done["counts"] == {"conflict": 1, "no_value": 1} and strict.writes == []
+    assert done["counts"] == {"conflict": 1} and strict.writes == []
 
     del baroja["statements"]["Equivalent"]
-    other = await finished_run(
-        state, workspace.id, file["id"], {0: {}, 1: {}}, decisions={rows[BAROJA]: "Q666"}
-    )
+    other = await finished_run(state, workspace.id, file["id"], {rows[BAROJA]: {"qid": "Q666"}})
     done = await write_back(client, state, workspace.id, other, EQUIVALENT)
-    assert done["counts"] == {"refused": 1, "no_value": 1} and strict.writes == []
+    assert done["counts"] == {"refused": 1} and strict.writes == []
     lines = await report(client, workspace.id, done["report_file_id"])
     refused = next(line for line in lines if line["outcome"] == "refused")
     assert refused["reason"] == "NeoWiki's dry run: unique"

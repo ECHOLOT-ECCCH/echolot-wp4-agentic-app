@@ -132,7 +132,6 @@ export interface RunRow {
   ms: number | null
   input: Record<string, unknown>
   output: Record<string, unknown>
-  decision: { qid: string | null; note?: string } | null
 }
 
 export interface RunRowsPage {
@@ -298,11 +297,10 @@ export type NeoWikiOutcome =
   | 'missing'
   | 'failed'
 
-/** Which property gets which value: the row's decision or an output column, in a template. */
+/** Which property gets which value: an output column of the run, put into a template. */
 export interface NeoWikiMapping {
   property: string
-  source: 'decision' | 'column'
-  column?: string
+  column: string
   template: string
   replace: boolean
 }

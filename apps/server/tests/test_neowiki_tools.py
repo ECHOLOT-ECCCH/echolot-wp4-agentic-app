@@ -14,7 +14,7 @@ from echolot_app.state import AppState
 
 from .conftest import Workspace, call_gated_tool, call_tool
 from .neowiki_fake import BAROJA, UNAMUNO, FakeNeoWiki
-from .test_neowiki_routes import ENTITY, finished_run, records, settings, sign_up, wiki
+from .test_neowiki_routes import ENTITY, finished_run, settings, sign_up, subject_rows, wiki
 
 __all__ = ["settings", "wiki"]  # the module's fixtures: the app with a NeoWiki, the fake wiki
 
@@ -52,21 +52,17 @@ async def test_from_import_to_an_approved_write_back(
     block = await workspace_block(deps)
     assert "from NeoWiki's Schema Person" in block and "bot password there: added" in block
 
-    rows = {
-        r["_neowiki"]["subject"]: i
-        for i, r in enumerate(await records(client, workspace.id, file_id))
-    }
+    rows = await subject_rows(client, workspace.id, file_id)
     run_id = await finished_run(
         state,
         workspace.id,
         file_id,
-        {0: {}, 1: {}},
-        decisions={rows[BAROJA]: "Q220980", rows[UNAMUNO]: "Q185085"},
+        {rows[BAROJA]: {"qid": "Q220980"}, rows[UNAMUNO]: {"qid": "Q185085"}},
     )
-    args = {"run_id": str(run_id), "property": "Equivalent", "template": ENTITY}
+    args = {"run_id": str(run_id), "property": "Equivalent", "column": "qid", "template": ENTITY}
     preview = await call_tool(deps, "neowiki_preview_write_back", args)
     assert preview["summary"] == (
-        "A write-back of Equivalent would do this with 2 rows: 1 already so, 1 to write"
+        "A write-back of Equivalent would do this with 2 rows: 1 to write, 1 already so"
     )
 
     denied = await call_gated_tool(
@@ -76,7 +72,7 @@ async def test_from_import_to_an_approved_write_back(
 
     done = await call_gated_tool(deps, "neowiki_write_back", {**args, "purpose": "add the links"})
     assert done is not None
-    assert done["summary"] == "The write-back ended: 1 already so, 1 written"
+    assert done["summary"] == "The write-back ended: 1 written, 1 already so"
     assert len(wiki.writes) == 1 and wiki.writes[0]["subject"] == BAROJA
     status = await call_tool(
         deps, "neowiki_write_back_status", {"writeback_id": done["data"]["writeback_id"]}
@@ -90,11 +86,15 @@ async def test_bad_arguments_are_refused_plainly(
     deps = with_app(workspace, state)
     await sign_up(client)
     not_a_run = await call_tool(
-        deps, "neowiki_preview_write_back", {"run_id": "seven", "property": "Equivalent"}
+        deps,
+        "neowiki_preview_write_back",
+        {"run_id": "seven", "property": "Equivalent", "column": "qid"},
     )
     assert "not a run ID" in not_a_run["data"]["error"]
     unknown = await call_tool(
-        deps, "neowiki_preview_write_back", {"run_id": str(uuid.uuid4()), "property": "Equivalent"}
+        deps,
+        "neowiki_preview_write_back",
+        {"run_id": str(uuid.uuid4()), "property": "Equivalent", "column": "qid"},
     )
     assert unknown["data"]["error"] == "No such run"
     no_schema = await call_tool(deps, "neowiki_import", {"schema": "Place"})

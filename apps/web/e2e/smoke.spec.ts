@@ -203,9 +203,9 @@ test('the NeoWiki round trip: bot password, import, run, write back', async ({ p
 
   await page.getByRole('button', { name: 'Write back to NeoWiki' }).click()
   await expect(page.getByLabel('Property')).toHaveValue('Equivalent')
-  await page.getByLabel('Source').selectOption('column')
-  await page.getByLabel('Output column').selectOption('qid')
-  await page.getByLabel('Template').fill('http://www.wikidata.org/entity/{value}')
+  // the script's accepted QIDs: a qid column gives the Wikidata URI as the default template
+  await page.getByLabel('Value from').selectOption('qid')
+  await expect(page.getByLabel('Template')).toHaveValue('http://www.wikidata.org/entity/{value}')
   await page.getByRole('button', { name: 'Preview' }).click()
   // Unamuno has his link already; Baroja gets his
   await expect(page.getByTestId('neowiki-preview')).toContainText('1 to write · 1 already so')

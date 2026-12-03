@@ -23,8 +23,8 @@ afterEach(() => {
 })
 
 const WIKI = 'https://wiki.example.org'
-const ENTITY = 'http://www.wikidata.org/entity/{qid}'
-const EQUIVALENT = { property: 'Equivalent', source: 'decision', template: ENTITY, replace: false }
+const ENTITY = 'http://www.wikidata.org/entity/{value}'
+const EQUIVALENT = { property: 'Equivalent', column: 'top_qid', template: ENTITY, replace: false }
 const BASE = '/api/workspaces/w1/runs/r1'
 
 const origin = {
@@ -86,17 +86,22 @@ const rows = {
   offset: 0,
   run_status: 'done',
   input_columns: ['label'],
-  output_columns: ['top_qid', 'verdict'],
+  // the QID column is not the first: it is chosen by its name
+  output_columns: ['verdict', 'top_qid'],
   rows: [0, 1].map((row) => ({
     row,
     status: 'ok',
     error: null,
     ms: 5,
     input: { label: `Person ${row}` },
-    output: { top_qid: `Q${row + 1}`, verdict: 'new' },
-    decision: null,
+    output: { verdict: 'new', top_qid: `Q${row + 1}` },
   })),
 }
+
+const optionTexts = (select: HTMLElement) =>
+  within(select)
+    .getAllByRole('option')
+    .map((o) => o.textContent)
 
 const preview = (counts: Record<string, number>) => ({
   wiki: WIKI,
@@ -151,15 +156,25 @@ const writeback = (over: Record<string, unknown>) => ({
 type Route = Parameters<typeof mockApi>[0][number]
 
 /** The routes of a run over a NeoWiki file; `first` before them, the more specific paths. */
-function api(first: Route[], options: { account?: boolean; meta?: Record<string, unknown> } = {}) {
+function api(
+  first: Route[],
+  options: { account?: boolean; meta?: Record<string, unknown>; rows?: unknown } = {},
+) {
   const account = options.account === false ? null : { username: 'Ana@bot', updated_at: '' }
   return mockApi([
     ...first,
-    { path: `${BASE}/rows`, body: rows },
+    { path: `${BASE}/rows`, body: options.rows ?? rows },
     { path: BASE, body: run },
     { path: '/api/workspaces/w1/files', body: [inputFile(options.meta)] },
     { path: '/api/neowiki', body: { enabled: true, url: WIKI, account } },
   ])
+}
+
+/** Preview needs a column, so it waits for the run's output columns. */
+async function clickPreview(section: HTMLElement) {
+  const button = within(section).getByRole('button', { name: 'Preview' })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
 }
 
 async function openSection() {
@@ -177,7 +192,7 @@ describe('RunView: write back to NeoWiki', () => {
     expect(screen.queryByRole('button', { name: 'Write back to NeoWiki' })).not.toBeInTheDocument()
   })
 
-  it('sets the property, the source and the template', async () => {
+  it('sets the property, the column the value comes from, and the template', async () => {
     api([{ path: `${BASE}/neowiki/writes`, body: [] }])
     renderWithProviders(<RunView workspaceId="w1" runId="r1" />)
     expect(await screen.findByText('Person 0')).toBeInTheDocument()
@@ -185,29 +200,40 @@ describe('RunView: write back to NeoWiki', () => {
 
     const property = within(section).getByLabelText('Property')
     // only the types a write-back can set: not the relation
-    expect(
-      within(property)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Description (text)', 'Equivalent (url)'])
+    expect(optionTexts(property)).toEqual(['Description (text)', 'Equivalent (url)'])
     expect(property).toHaveValue('Equivalent')
+    // the first output column whose name says QID, else the first one
+    const column = within(section).getByLabelText('Value from')
+    expect(optionTexts(column)).toEqual(['verdict', 'top_qid'])
+    expect(column).toHaveValue('top_qid')
     const template = within(section).getByLabelText('Template')
     expect(template).toHaveValue(ENTITY)
-
-    fireEvent.change(within(section).getByLabelText('Source'), { target: { value: 'column' } })
-    const column = within(section).getByLabelText('Output column')
     expect(
-      within(column)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['top_qid', 'verdict'])
-    expect(template).toHaveValue('{value}')
+      within(section).getByText(
+        "{value} is the column's value, e.g. http://www.wikidata.org/entity/{value} for a QID",
+      ),
+    ).toBeInTheDocument()
 
-    fireEvent.change(within(section).getByLabelText('Source'), { target: { value: 'decision' } })
+    fireEvent.change(column, { target: { value: 'verdict' } })
+    expect(template).toHaveValue('{value}')
+    fireEvent.change(column, { target: { value: 'top_qid' } })
     expect(template).toHaveValue(ENTITY)
     fireEvent.change(property, { target: { value: 'Description' } })
     expect(template).toHaveValue('{value}')
     expect(within(section).getByLabelText('replace values NeoWiki already has')).not.toBeChecked()
+    expect(within(section).queryByLabelText('Source')).not.toBeInTheDocument()
+  })
+
+  it('needs an output column to take the values from', async () => {
+    api([{ path: `${BASE}/neowiki/writes`, body: [] }], {
+      rows: { ...rows, output_columns: [], rows: [] },
+    })
+    renderWithProviders(<RunView workspaceId="w1" runId="r1" />)
+    const section = await openSection()
+    const column = within(section).getByLabelText('Value from')
+    expect(column).toBeDisabled()
+    expect(optionTexts(column)).toEqual(['no output column'])
+    expect(within(section).getByRole('button', { name: 'Preview' })).toBeDisabled()
   })
 
   it('previews, writes after a confirmation, and follows the write to its report', async () => {
@@ -230,7 +256,7 @@ describe('RunView: write back to NeoWiki', () => {
     ])
     renderWithProviders(<RunView workspaceId="w1" runId="r1" />)
     const section = await openSection()
-    fireEvent.click(within(section).getByRole('button', { name: 'Preview' }))
+    await clickPreview(section)
 
     const result = await within(section).findByTestId('neowiki-preview')
     expect(result).toHaveTextContent('2 records: 1 to write · 1 already so')
@@ -323,7 +349,7 @@ describe('RunView: write back to NeoWiki', () => {
     expect(earlier[1]).toHaveTextContent('Interrupted: the app restarted')
 
     // a second write-back waits for the first
-    fireEvent.click(within(section).getByRole('button', { name: 'Preview' }))
+    await clickPreview(section)
     expect(
       await within(section).findByRole('button', { name: 'Write 1 value to NeoWiki' }),
     ).toBeDisabled()
@@ -349,7 +375,7 @@ describe('RunView: write back to NeoWiki', () => {
       'href',
       '/settings',
     )
-    fireEvent.click(within(section).getByRole('button', { name: 'Preview' }))
+    await clickPreview(section)
     expect(
       await within(section).findByRole('button', { name: 'Write 0 values to NeoWiki' }),
     ).toBeDisabled()
@@ -362,7 +388,7 @@ describe('RunView: write back to NeoWiki', () => {
         method: 'POST',
         path: `${BASE}/neowiki/preview`,
         status: 409,
-        body: { detail: 'The template needs {value} (or {qid}) where the value goes' },
+        body: { detail: "The template needs {value} where the column's value goes" },
       },
     ])
     renderWithProviders(<RunView workspaceId="w1" runId="r1" />)
@@ -370,11 +396,9 @@ describe('RunView: write back to NeoWiki', () => {
     fireEvent.change(within(section).getByLabelText('Template'), {
       target: { value: 'http://www.wikidata.org/entity/' },
     })
-    fireEvent.click(within(section).getByRole('button', { name: 'Preview' }))
+    await clickPreview(section)
     expect(
-      await within(section).findByText(
-        'The template needs {value} (or {qid}) where the value goes',
-      ),
+      await within(section).findByText("The template needs {value} where the column's value goes"),
     ).toBeInTheDocument()
     expect(calls.find((c) => c.url === `${BASE}/neowiki/preview`)!.body).toEqual({
       ...EQUIVALENT,

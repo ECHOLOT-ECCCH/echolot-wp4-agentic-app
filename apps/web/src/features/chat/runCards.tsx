@@ -94,8 +94,9 @@ export function ServiceCallArgs({ argsText }: { argsText?: string }) {
   )
 }
 
-/** What the user approves for neowiki_write_back: the purpose, the wiki, where the values come
- *  from, and, while the card waits for the decision, what the write would do with each record. */
+/** What the user approves for neowiki_write_back: the purpose, the wiki, the output column the
+ *  values come from, and, while the card waits for Allow or Deny, what the write would do with
+ *  each record. */
 export function NeoWikiWriteBackArgs({
   argsText,
   workspaceId,
@@ -111,14 +112,10 @@ export function NeoWikiWriteBackArgs({
   const property = typeof args.property === 'string' ? args.property : ''
   const template = typeof args.template === 'string' ? args.template : '{value}'
   const url = neowiki.data?.url
-  const from =
-    args.source === 'column'
-      ? `the output column ${typeof args.column === 'string' ? args.column : '(none named)'}`
-      : "the reviewer's decision"
+  const column = typeof args.column === 'string' ? args.column : '(none named)'
   // the tool's own arguments: the server checks them as the tool will
   const mapping = {
     property: args.property,
-    source: args.source,
     column: args.column,
     template: args.template,
     replace: args.replace,
@@ -131,7 +128,7 @@ export function NeoWikiWriteBackArgs({
         under your account.
       </p>
       <p className="text-muted-foreground text-xs">
-        The value: {from}, as <code>{template}</code>.
+        The value from column {column}, as <code>{template}</code>.
         {args.replace === true && ' It replaces values NeoWiki already has.'}
       </p>
       {awaitingDecision &&
@@ -146,7 +143,7 @@ export function NeoWikiWriteBackArgs({
   )
 }
 
-/** What the write would do, as of the import; the decision stays with the user either way. */
+/** What the write would do, as of the import; Allow and Deny stay usable either way. */
 function WriteBackPreview({
   workspaceId,
   runId,

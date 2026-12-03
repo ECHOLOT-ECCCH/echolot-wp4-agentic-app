@@ -522,7 +522,8 @@ model.
   for a retry), record_limit,
   concurrency, script_params json, purpose, status, executor, external_id, token_hash, progress json,
   counts json, result_file_id, error, submitted_by agent|user, started_at, finished_at)
-- `run_decisions` (run_id, row, value json, decided_at) from M3
+- (`run_decisions`, M3.3's decisions per row, removed on 2026-12-03: databases from before keep the
+  table, unused)
 - `neowiki_accounts` (user_id unique, username, encrypted_password, last_used_at) and
   `neowiki_writebacks` (workspace_id, run_id, user_id, mapping json, status running|done|failed,
   total, done, counts json, report_file_id, error, finished_at) from M7 (section 12h)
@@ -558,8 +559,8 @@ On disk under `ECHO_DATA_DIR`:
 - Scripts: `GET/POST .../scripts`, `GET .../scripts/{version}`
 - Runs: `GET/POST .../runs`, `GET .../runs/{rid}`, `GET .../runs/{rid}/rows?offset&limit&status`,
   `GET .../runs/{rid}/export?format=csv|jsonl`, `POST .../runs/{rid}/cancel`,
-  `POST .../runs/{rid}/retry-failed`, `PUT/DELETE .../runs/{rid}/rows/{row}/decision` (M3);
-  rows also filter on `field` + `equals` (an output value such as `verdict`) and `decided`
+  `POST .../runs/{rid}/retry-failed`; rows also filter on `field` + `equals` (an output value
+  such as `verdict`)
 - Chat: `GET/POST .../conversations`, `GET/PUT .../conversations/{cid}/messages`,
   `POST .../conversations/{cid}/chat`
 - Services: `GET /api/services`
@@ -761,7 +762,9 @@ Goal: the first real use case, end to end, with a person confirming matches.
   - A value shaped like ECHOLOT's matches renders each candidate as QID (linked to
     `https://www.wikidata.org/wiki/<QID>`), Wikipedia title (linked) and score labelled as a
     ranking score, not a certainty.
-- [x] M3.3 Decisions per row.
+- [x] M3.3 Decisions per row. (Removed on 2026-12-03 by the owner: which candidate to accept is
+  a rule agreed in the conversation and written into the script, since full runs are not
+  reviewed row by row; DECISIONS 2026-12-03. The verdict filter below stays.)
   - The reviewer picks a candidate or "none" per row (`run_decisions`); export adds a
     `decision` column.
   - Scripts that see an existing Wikidata identifier output `agree|conflict|new|none`, and the
@@ -1001,8 +1004,8 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   list and a banner on the file. Through a local instance, the 20 Persons of a test wiki arrived
   with their names and descriptions in 1.4 s.)
 - [x] M7.5 Write-back. For a run over a NeoWiki file: a mapping (the property; where the value
-  comes from, the row's decision or an output column; a template such as
-  `http://www.wikidata.org/entity/{qid}`) gives each row's proposed Statement. Each row is sorted:
+  comes from, an output column where the script put the value an agreed rule accepted; a template
+  such as `http://www.wikidata.org/entity/{value}`) gives each row's proposed Statement. Each row is sorted:
   already so (nothing to do), to write (the property is empty), different (it holds another value;
   left alone unless the user chooses to replace), or refused (the per-record check, then NeoWiki's
   dry run: any violation on the property, warnings included). The summary shows the counts with
@@ -1018,7 +1021,7 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   Equivalents written in 4.1 s and read back, a second write-back wrote nothing.)
 - [x] M7.6 The agent. It sees that a file came from NeoWiki and the Schema's properties. Tools
   `neowiki_schemas`, `neowiki_import(schema, limit)` (no card: it only reads) and
-  `neowiki_write_back(run_id, mapping)` (**approval**: the card shows the wiki, the Schema, the
+  `neowiki_write_back(run_id, property, column, template)` (**approval**: the card shows the wiki, the Schema, the
   property, and the counts and examples per outcome); CLAUDE.md's approval-gated list gains it. The
   system prompt: what NeoWiki is, the round trip, and that a write-back changes a shared wiki.
   Acceptance: with the test model, a chat goes from import to write-back. (Server side 2026-12-03:
@@ -1031,9 +1034,10 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   serves the NeoWiki in memory; the smoke check adds the bot password, imports, runs a script,
   previews, writes back one value from an output column and opens the report.)
 - [ ] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of
-  `demo/people-demo.csv` (without `Equivalent`): import, reconcile with ECHOLOT, decide (each match
-  checked: the file has a QID for three people only, Goya's deliberately wrong), write back; the
-  page histories show the owner's edits; a second write-back writes nothing.
+  `demo/people-demo.csv` (without `Equivalent`), all in the conversation: import, a sample
+  reconciled with ECHOLOT, a rule for accepting a match agreed with the agent and written into the
+  script (the file has a QID for three people only, Goya's deliberately wrong), the full run,
+  write-back; the page histories show the owner's edits; a second write-back writes nothing.
 
 ## 13. System prompt (outline for `agent/prompts/system.md`)
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 from pydantic_ai import RunContext, ToolReturn
@@ -130,8 +130,7 @@ async def neowiki_preview_write_back(
     ctx: RunContext[AgentDeps],
     run_id: str,
     property: str,
-    source: Literal["decision", "column"] = "decision",
-    column: str | None = None,
+    column: str,
     template: str = "{value}",
     replace: bool = False,
 ) -> ToolReturn:
@@ -143,16 +142,17 @@ async def neowiki_preview_write_back(
     Args:
         run_id: A finished run over a file imported from NeoWiki.
         property: The Schema property to set, e.g. "Equivalent".
-        source: "decision", the QID the user chose in the review, or "column", an output column.
-        column: The output column, with source "column".
-        template: How the value is written, with {value} or {qid}, e.g.
-            "http://www.wikidata.org/entity/{qid}" for a URL property such as Equivalent.
+        column: The run's output column that holds each record's value, as the script decided
+            it by the rule agreed with the user (empty where nothing is to be written).
+        template: How the value is written, with {value}, e.g.
+            "http://www.wikidata.org/entity/{value}" when the column holds QIDs and the property
+            is a URL such as Equivalent.
         replace: Replace a value NeoWiki already has, only when the user asks for it.
     """
     deps, app = ctx.deps, _app(ctx)
     if app is None:
         return error_result(OFF)
-    mapping, run = _mapping(property, source, column, template, replace), _uuid(run_id)
+    mapping, run = _mapping(property, column, template, replace), _uuid(run_id)
     if mapping is None:
         return error_result("the property, column or template is not valid")
     if run is None:
@@ -162,7 +162,7 @@ async def neowiki_preview_write_back(
             found = await service.preview(app, db, deps.workspace.id, run, mapping)
     except _REFUSALS as exc:
         return error_result(str(exc))
-    counts = ", ".join(f"{n} {OUTCOMES.get(k, k)}" for k, n in found["counts"].items())
+    counts = _counts(found["counts"])
     summary = f"A write-back of {property} would do this with {found['total']} rows: {counts}"
     return to_tool_return(
         ToolResult(
@@ -176,32 +176,31 @@ async def neowiki_write_back(
     ctx: RunContext[AgentDeps],
     run_id: str,
     property: str,
+    column: str,
     purpose: str,
-    source: Literal["decision", "column"] = "decision",
-    column: str | None = None,
     template: str = "{value}",
     replace: bool = False,
 ) -> ToolReturn:
     """Write a run's values to NeoWiki: one value per Subject, under the user's own account,
     with an edit summary naming the run. Every row is read again first, checked, and dry-run by
     NeoWiki; rows changed in NeoWiki since the import, or refused, are left alone. The user
-    approves on a card; a write-back changes a wiki other people use, so propose it only for
-    values the user has reviewed, after neowiki_preview_write_back. It runs in the background;
-    a small one ends before this answers, a large one goes on (see neowiki_write_back_status).
+    approves on a card; a write-back changes a wiki other people use, so propose it only once
+    the user has agreed the rule that filled the column and seen its results on a sample, after
+    neowiki_preview_write_back. It runs in the background; a small one ends before this
+    answers, a large one goes on (see neowiki_write_back_status).
 
     Args:
         run_id: A finished run over a file imported from NeoWiki.
         property: The Schema property to set, e.g. "Equivalent".
-        purpose: One sentence for the approval card, e.g. "Add the Wikidata links the user chose".
-        source: "decision" (the reviewer's choice) or "column" (an output column).
-        column: The output column, with source "column".
-        template: How the value is written, with {value} or {qid}.
+        column: The run's output column that holds each record's value.
+        purpose: One sentence for the approval card, e.g. "Add the Wikidata links we agreed on".
+        template: How the value is written, with {value}.
         replace: Replace a value NeoWiki already has, only when the user asked for it.
     """
     deps, app = ctx.deps, _app(ctx)
     if app is None:
         return error_result(OFF)
-    mapping, run = _mapping(property, source, column, template, replace), _uuid(run_id)
+    mapping, run = _mapping(property, column, template, replace), _uuid(run_id)
     if mapping is None:
         return error_result("the property, column or template is not valid")
     if run is None:
@@ -257,9 +256,7 @@ async def _status_result(deps: AgentDeps, writeback_id: uuid.UUID, *, wait: floa
         if data["status"] != "running" or asyncio.get_running_loop().time() >= deadline:
             break
         await asyncio.sleep(1.0)
-    counts = (
-        ", ".join(f"{n} {OUTCOMES.get(k, k)}" for k, n in data["counts"].items()) or "no rows yet"
-    )
+    counts = _counts(data["counts"]) or "no rows yet"
     if data["status"] == "running":
         summary = (
             f"The write-back is still going: {data['done']} of {data['total']} rows ({counts})"
@@ -274,6 +271,12 @@ async def _status_result(deps: AgentDeps, writeback_id: uuid.UUID, *, wait: floa
         else []
     )
     return to_tool_return(ToolResult(summary=summary, data=data, ui_actions=actions))
+
+
+def _counts(counts: dict[str, int]) -> str:
+    """The counts per outcome in a fixed order: to write, written, already so, …"""
+    order = [*OUTCOMES, *(k for k in counts if k not in OUTCOMES)]
+    return ", ".join(f"{counts[k]} {OUTCOMES.get(k, k)}" for k in order if counts.get(k))
 
 
 _REFUSALS = (service.NeoWikiOff, service.NoAccount, service.WriteBackError, NeoWikiError)
@@ -293,10 +296,8 @@ async def _owner(db: Any, deps: AgentDeps) -> uuid.UUID | None:
     return workspace.owner_id if workspace else None
 
 
-def _mapping(
-    property: str, source: str, column: str | None, template: str, replace: bool
-) -> service.Mapping | None:
-    fields = {"property": property, "source": source, "column": column, "template": template}
+def _mapping(property: str, column: str, template: str, replace: bool) -> service.Mapping | None:
+    fields = {"property": property, "column": column, "template": template}
     try:
         return service.Mapping.model_validate({**fields, "replace": replace})
     except ValidationError:

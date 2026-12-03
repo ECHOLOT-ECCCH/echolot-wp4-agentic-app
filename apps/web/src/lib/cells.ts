@@ -41,34 +41,6 @@ export function candidateScore(c: Candidate): string | null {
   return typeof c.score === 'number' ? formatScore(c.score) : null
 }
 
-export interface DecisionOption {
-  qid: string
-  title: string
-  /** Who proposed it and how strongly: "0.90", or "wikifier 0.98", "llm_based selected" */
-  notes: string[]
-}
-
-/** The candidates a reviewer can choose for a row: each QID once, across the row's candidate
- * lists (one per algorithm when a script compares them), in the order they first appear. */
-export function decisionOptions(lists: unknown[]): DecisionOption[] {
-  const byQid = new Map<string, DecisionOption>()
-  for (const list of lists) {
-    if (!isCandidateList(list)) continue
-    for (const c of list) {
-      if (!c.wikidata_item_id) continue
-      let option = byQid.get(c.wikidata_item_id)
-      if (!option) {
-        option = { qid: c.wikidata_item_id, title: c.title ?? '', notes: [] }
-        byQid.set(c.wikidata_item_id, option)
-      }
-      const score = candidateScore(c)
-      const note = [c.algorithm, score].filter(Boolean).join(' ')
-      if (note) option.notes.push(note)
-    }
-  }
-  return [...byQid.values()]
-}
-
 /** A cell's full text for its tooltip. */
 export function cellTitle(value: unknown): string {
   if (isCandidateList(value)) {

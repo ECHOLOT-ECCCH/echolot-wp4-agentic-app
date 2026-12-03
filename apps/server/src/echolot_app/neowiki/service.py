@@ -48,7 +48,7 @@ from echolot_app.neowiki.records import (
     raw,
     targets_elsewhere,
 )
-from echolot_app.runs.service import records_reader, result_rows, run_decisions
+from echolot_app.runs.service import records_reader, result_rows
 
 if TYPE_CHECKING:  # the state builds the agent, whose tools use this module
     from echolot_app.state import AppState
@@ -239,12 +239,12 @@ Outcome = Literal[
 
 
 class Mapping(BaseModel):
-    """Which property gets which value: the row's decision (its QID) or an output column, put
-    into ``template`` (``{value}`` or ``{qid}``), e.g. ``http://www.wikidata.org/entity/{qid}``."""
+    """Which property gets which value: a run's output column, where the script put the value
+    the user and the agent agreed on (a rule, not a review per row), written through
+    ``template`` (``{value}``), e.g. ``http://www.wikidata.org/entity/{value}`` for a QID."""
 
     property: str = Field(min_length=1, max_length=255)
-    source: Literal["decision", "column"] = "decision"
-    column: str | None = Field(default=None, max_length=255)
+    column: str = Field(min_length=1, max_length=255)
     template: str = Field(default="{value}", max_length=500)
     replace: bool = False
 
@@ -270,10 +270,8 @@ def definition_for(schema: Schema, mapping: Mapping) -> PropertyDefinition:
         raise WriteBackError(f"The Schema has no property {mapping.property!r}")
     if definition.type not in WRITABLE_TYPES:
         raise WriteBackError(f"Writing {definition.type} properties is not supported yet")
-    if "{value}" not in mapping.template and "{qid}" not in mapping.template:
-        raise WriteBackError("The template needs {value} (or {qid}) where the value goes")
-    if mapping.source == "column" and not mapping.column:
-        raise WriteBackError("Name the output column the values come from")
+    if "{value}" not in mapping.template:
+        raise WriteBackError("The template needs {value} where the column's value goes")
     return definition
 
 
@@ -296,7 +294,7 @@ def plan_row(
     if value is None:
         plan.outcome, plan.reason = "no_value", why
         return plan
-    plan.value = mapping.template.replace("{qid}", value).replace("{value}", value)
+    plan.value = mapping.template.replace("{value}", value)
     plan.imported = (origin.get("statements") or {}).get(mapping.property)
     parts = _parts(plan.imported)
     if plan.value in parts:
@@ -432,9 +430,9 @@ async def _write(state: AppState, db: AsyncSession, writeback: NeoWikiWriteback)
     run, input_file, result = await _run_files(db, writeback.workspace_id, writeback.run_id)
     mapping = Mapping.model_validate(writeback.mapping)
     rows = await _rows(state, db, run, input_file, result)
-    comment = f"ECHOLOT workbench: {mapping.property} from run {str(run.id)[:8]}"
-    if mapping.source == "decision":
-        comment += ", as decided in the review"
+    comment = (
+        f"ECHOLOT workbench: {mapping.property} from run {str(run.id)[:8]}, column {mapping.column}"
+    )
     plans: list[RowPlan] = []
     async with signed_in(state, db, writeback.user_id) as client:
         schema = await client.schema(input_file.meta["neowiki"]["schema"])  # as it is now
@@ -524,26 +522,17 @@ async def _run_files(
 async def _rows(
     state: AppState, db: AsyncSession, run: Run, input_file: File, result: File
 ) -> list[dict[str, Any]]:
-    decisions = await run_decisions(db, run.id)
-
     def load() -> list[dict[str, Any]]:
         total = records_reader(state.storage, result).record_count
-        return result_rows(
-            state.storage, input_file, result, 0, max(total, 1), decisions=decisions
-        )[1]
+        return result_rows(state.storage, input_file, result, 0, max(total, 1))[1]
 
     return await anyio.to_thread.run_sync(load)
 
 
 def _source_value(row: dict[str, Any], mapping: Mapping) -> tuple[str | None, str]:
-    if mapping.source == "decision":
-        decision = row.get("decision")
-        if decision is None:
-            return None, "not decided"
-        if not decision.get("qid"):
-            return None, "decided: none of these"
-        return str(decision["qid"]), ""
-    value = (row.get("output") or {}).get(mapping.column or "")
+    if row.get("status") == "error":
+        return None, "the script failed on this record"
+    value = (row.get("output") or {}).get(mapping.column)
     if value is None or value == "" or isinstance(value, list | dict):
         return None, f"no single value in {mapping.column}"
     return str(value), ""

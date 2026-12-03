@@ -105,8 +105,9 @@ describe('NeoWikiWriteBackArgs', () => {
   const args = {
     run_id: RUN,
     property: 'Equivalent',
+    column: 'top_qid',
     purpose: 'Add the Wikidata links you chose',
-    template: 'http://www.wikidata.org/entity/{qid}',
+    template: 'http://www.wikidata.org/entity/{value}',
   }
   const example = (row: number, outcome: string, reason = '') => ({
     row,
@@ -143,7 +144,9 @@ describe('NeoWikiWriteBackArgs', () => {
     expect(
       await screen.findByText(/Writes Equivalent to NeoWiki at https:\/\/wiki\.example\.org/),
     ).toBeInTheDocument()
-    expect(screen.getByText(/The value: the reviewer's decision, as/)).toBeInTheDocument()
+    expect(screen.getByText(/The value from column top_qid, as/)).toHaveTextContent(
+      'The value from column top_qid, as http://www.wikidata.org/entity/{value}.',
+    )
 
     const shown = await screen.findByTestId('neowiki-write-back-preview')
     expect(shown).toHaveTextContent(
@@ -161,7 +164,8 @@ describe('NeoWikiWriteBackArgs', () => {
     // the tool's arguments as the agent gave them; run_id goes in the path
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
       property: 'Equivalent',
-      template: 'http://www.wikidata.org/entity/{qid}',
+      column: 'top_qid',
+      template: 'http://www.wikidata.org/entity/{value}',
     })
   })
 
@@ -178,7 +182,7 @@ describe('NeoWikiWriteBackArgs', () => {
     renderWithProviders(
       <NeoWikiWriteBackArgs
         workspaceId="w1"
-        argsText={JSON.stringify({ ...args, source: 'column', column: 'qid', replace: true })}
+        argsText={JSON.stringify({ ...args, column: 'qid', replace: true })}
         awaitingDecision
       />,
     )
@@ -186,7 +190,7 @@ describe('NeoWikiWriteBackArgs', () => {
       await screen.findByText("No preview: This run's input did not come from NeoWiki"),
     ).toBeInTheDocument()
     expect(screen.getByText(/You can still decide/)).toBeInTheDocument()
-    expect(screen.getByText(/The value: the output column qid, as/)).toHaveTextContent(
+    expect(screen.getByText(/The value from column qid, as/)).toHaveTextContent(
       'It replaces values NeoWiki already has.',
     )
   })

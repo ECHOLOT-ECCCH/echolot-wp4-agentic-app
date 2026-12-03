@@ -10,8 +10,10 @@ import { cellTitle } from '@/lib/cells'
 import { formatCount, formatDate } from '@/lib/format'
 import {
   countsText,
+  defaultColumn,
   defaultProperty,
   defaultTemplate,
+  ENTITY_TEMPLATE,
   outcomeLabel,
   writableProperties,
   writeQuestion,
@@ -125,9 +127,9 @@ function WriteForm({
   const status = useNeoWiki()
   const properties = writableProperties(origin)
   const [property, setProperty] = useState(() => defaultProperty(properties))
-  const [source, setSource] = useState<'decision' | 'column'>('decision')
+  // null: the default, known once the run's output columns have arrived
   const [column, setColumn] = useState<string | null>(null)
-  // null: the default for the property and the source
+  // null: the default for the property and the column
   const [template, setTemplate] = useState<string | null>(null)
   const [replace, setReplace] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -144,11 +146,11 @@ function WriteForm({
   }
 
   const type = properties.find((p) => p.name === property)?.type ?? ''
+  const valueColumn = column ?? defaultColumn(outputColumns)
   const mapping: NeoWikiMapping = {
     property,
-    source,
-    ...(source === 'column' ? { column: column ?? outputColumns[0] ?? '' } : {}),
-    template: template ?? defaultTemplate(source, type),
+    column: valueColumn,
+    template: template ?? defaultTemplate(valueColumn, type),
     replace,
   }
   // a preview counts only for the mapping it was made for
@@ -202,39 +204,28 @@ function WriteForm({
             </option>
           ))}
         </select>
-        <label htmlFor="neowiki-source" className="text-muted-foreground">
-          Source
+        <label htmlFor="neowiki-column" className="text-muted-foreground">
+          Value from
         </label>
-        <div className="flex flex-wrap items-center gap-1">
-          <select
-            id="neowiki-source"
-            className={field}
-            value={source}
-            onChange={(e) => {
-              setSource(e.target.value === 'column' ? 'column' : 'decision')
-              setTemplate(null)
-            }}
-          >
-            <option value="decision">the reviewer's decision</option>
-            <option value="column" disabled={outputColumns.length === 0}>
-              an output column
+        <select
+          id="neowiki-column"
+          aria-label="Value from"
+          className={`${field} justify-self-start`}
+          value={valueColumn}
+          required
+          disabled={outputColumns.length === 0}
+          onChange={(e) => {
+            setColumn(e.target.value)
+            setTemplate(null)
+          }}
+        >
+          {outputColumns.length === 0 && <option value="">no output column</option>}
+          {outputColumns.map((c) => (
+            <option key={c} value={c}>
+              {c}
             </option>
-          </select>
-          {source === 'column' && (
-            <select
-              aria-label="Output column"
-              className={field}
-              value={mapping.column}
-              onChange={(e) => setColumn(e.target.value)}
-            >
-              {outputColumns.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+          ))}
+        </select>
         <label htmlFor="neowiki-template" className="text-muted-foreground">
           Template
         </label>
@@ -243,8 +234,10 @@ function WriteForm({
           className={`${field} px-2 font-mono`}
           value={mapping.template}
           onChange={(e) => setTemplate(e.target.value)}
-          title="{qid} or {value} stands for the value"
         />
+        <p className="text-muted-foreground col-start-2">
+          {`{value} is the column's value, e.g. ${ENTITY_TEMPLATE} for a QID`}
+        </p>
       </div>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
@@ -263,7 +256,12 @@ function WriteForm({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="xs" variant="outline" disabled={preview.isPending} onClick={runPreview}>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={preview.isPending || !valueColumn}
+          onClick={runPreview}
+        >
           {preview.isPending ? 'Previewing…' : 'Preview'}
         </Button>
         {shown && (

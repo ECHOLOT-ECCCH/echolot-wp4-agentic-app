@@ -15,8 +15,9 @@ const STATUS = { path: '/api/neowiki', body: { enabled: true, url: WIKI, account
 const ARGS = {
   run_id: RUN,
   property: 'Equivalent',
+  column: 'top_qid',
   purpose: 'Add the Wikidata links you chose',
-  template: 'http://www.wikidata.org/entity/{qid}',
+  template: 'http://www.wikidata.org/entity/{value}',
 }
 
 const Card = makeGenericToolCard('w1')

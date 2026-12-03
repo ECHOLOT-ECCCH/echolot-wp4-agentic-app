@@ -1182,3 +1182,23 @@ workbench's own Prefect, so as not to bother ACDH; full runs there stay the aim 
   NeoWiki-specific stays in one module, tested against a fake and against 0.1.1, and few routes
   are used. NeoWiki has no bulk write: a write-back is one request per Subject, paced.
 
+## 2026-12-03 Decisions are rules agreed in the conversation, not a review per row
+
+The owner, on seeing the run view's per-row review (M3.3): "i want all of this to be decided in
+the conversation. Because ultimately we will work on samples and then full runs on another
+prefect and those results will not be reviewed by a human."
+
+- **How a match is decided now.** The agent shows the user the candidates of a sample, proposes
+  a rule (for example: accept the top candidate when Wikidata calls it by the record's name and it
+  is a human), and records the agreed rule in the task notes. The script applies it to every
+  record and outputs the accepted value and why (`qid`, `why`; `services/echolot.md`, "Deciding by
+  an agreed rule", with a tested example). The sample is run again, the counts and examples are
+  talked through, and the rule adjusted until the user is content; the full run applies it
+  without anyone reviewing rows.
+- **Removed:** the per-row decision in the run view, the "decided" filter, the decision routes,
+  `run_decisions` (databases from before keep the table, unused) and the decision column of the
+  exports. The verdict filter stays: it is the script's own output.
+- **The NeoWiki write-back** takes its values from an output column (`column`, no `source`), the
+  template holding `{value}`; its approval card, with the preview's counts and examples, is the one
+  human step before a wiki changes.
+

@@ -221,7 +221,6 @@ export interface RowsFilter {
   status?: 'ok' | 'error'
   field?: string
   equals?: string
-  decided?: boolean
 }
 
 export function useRunRows(
@@ -237,7 +236,6 @@ export function useRunRows(
   if (filter.status) query.set('status', filter.status)
   if (filter.field) query.set('field', filter.field)
   if (filter.equals !== undefined) query.set('equals', filter.equals)
-  if (filter.decided !== undefined) query.set('decided', String(filter.decided))
   const params = query.toString()
   return useQuery({
     // the run's status is in the key: the rows appear when the run is done
@@ -245,24 +243,6 @@ export function useRunRows(
     queryFn: () => api<RunRowsPage>(`${base(workspaceId)}/runs/${runId}/rows?${params}`),
     enabled: Boolean(run?.result_file_id),
     placeholderData: keepPreviousData,
-  })
-}
-
-/** Set (a QID, or null for "none of these") or clear (undefined) a row's decision. */
-export function useDecide(workspaceId: string, runId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ row, qid }: { row: number; qid: string | null | undefined }) =>
-      qid === undefined
-        ? api<void>(`${base(workspaceId)}/runs/${runId}/rows/${row}/decision`, {
-            method: 'DELETE',
-          })
-        : api<unknown>(`${base(workspaceId)}/runs/${runId}/rows/${row}/decision`, {
-            method: 'PUT',
-            json: { qid },
-          }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: [...keys.run(workspaceId, runId), 'rows'] }),
   })
 }
 

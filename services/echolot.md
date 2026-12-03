@@ -6,8 +6,10 @@ description: Proposes Wikidata items for one entity record, with one of three al
 
 Two endpoints. `/reconcile`: send one entity record, get back candidate Wikidata items from the
 algorithm you choose. The service only proposes candidates: it does not decide, verify or write
-anything back. A person confirms. `/wikidata/statements` (last section): send QIDs, get back what
-Wikidata holds for them, to explore and then extract data for the dataset.
+anything back. Which candidate to accept is a rule the user agrees with you in the conversation,
+on a sample, and the script applies it to every record ("Deciding by an agreed rule" below): full
+runs are not reviewed row by row. `/wikidata/statements` (last section): send QIDs, get back what
+Wikidata holds for them, to check a candidate or to extract data for the dataset.
 
 ## Call
 
@@ -189,9 +191,66 @@ def process(record, ctx):
         "top_score": top["score"] if top and algorithm != "llm_based" else None,
         "verdict": verdict,          # agree | conflict | new | no QID | none
         "candidates": len(matches),
-        "matches": matches,          # the full list, for review
+        "matches": matches,          # the full list, to show the user on a sample
     }
 ```
+
+### Deciding by an agreed rule
+
+Nobody reviews the rows of a run: the decision is a rule. On a sample, show the user the
+candidates of a few records of each kind and propose a rule, then agree it and record it in the
+task notes. Typical rules: accept the top candidate when Wikidata's label for it is the record's
+name (accents and case aside) and it is a human (P31 Q5); accept only candidates with a QID;
+accept nothing when the top two candidates are close. Write the rule into the script, which
+outputs the accepted value (`qid`, empty when none) and why (`why`), so that a write-back can take
+the `qid` column. Run the sample again, give the counts (accepted, refused and why) with
+examples, and adjust the rule with the user until they are content; then the full run.
+
+```python
+import unicodedata
+
+
+def process(record, ctx):
+    algorithm = ctx.params.get("algorithm", "rule_based")
+    name = record["name"].replace('"', "").replace("\\", "").strip()
+    if not name:
+        raise ValueError("the record has no name")
+    entity = {
+        "uri": record["uri"],
+        "name": name,
+        "entity_type": "person",
+        "context": record.get("description", ""),
+    }
+    reply = ctx.service("echolot").post("/reconcile", json=entity, params={"algorithm": algorithm})
+    matches = reply["matches"]
+    top_qid = matches[0]["wikidata_item_id"] if matches else None
+    qid, why = accept(name, top_qid, ctx)
+    return {"top_qid": top_qid, "qid": qid, "why": why, "matches": matches}
+
+
+def accept(name, top_qid, ctx):
+    """The agreed rule: the top candidate, when Wikidata calls it by the record's name and it is
+    a human. Returns the accepted QID (or None) and why."""
+    if not top_qid:
+        return None, "no candidate"
+    item = ctx.service("echolot").post(
+        "/wikidata/statements", json={"ids": [top_qid], "properties": ["P31"], "lang": "en"}
+    )["items"][0]
+    if fold(item.get("label") or "") != fold(name):
+        return None, f"Wikidata calls {top_qid} {item.get('label')!r}"
+    kinds = {v.get("id") for s in item["statements"] if s["property"] == "P31" for v in s["values"]}
+    if "Q5" not in kinds:
+        return None, f"{top_qid} is not a human"
+    return top_qid, "the name matches and it is a human"
+
+
+def fold(text):
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().strip()
+```
+
+Change `accept` to the rule the user agreed. Every check is a request: on a large run, check
+only what the rule needs.
 
 Adapt the column names to the file, and agree with the user which columns make the context and
 which values of the type column mean a person. Keep `matches` in the output, each tagged with
@@ -254,7 +313,8 @@ whole file.
 - For "none": with `wikifier`, suggest a better context sentence or checking the spelling;
   with `llm_based`, a rerun of those records later (the lookups may have failed); with
   `rule_based`, that the person may not be in its table, and another algorithm.
-- A person confirms the choice per record; the candidates are proposals.
+- The candidates are proposals; what is accepted is the rule agreed with the user, and the
+  counts say what it accepted and refused, and why.
 
 ## Wikidata statements: data for items that have a QID
 

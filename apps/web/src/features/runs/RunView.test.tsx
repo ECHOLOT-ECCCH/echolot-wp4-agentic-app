@@ -97,13 +97,12 @@ describe('RunView', () => {
     expect(screen.getByText('Results appear here when the run is done.')).toBeInTheDocument()
   })
 
-  it('records a decision per row from the candidates', async () => {
+  it('shows the ranked candidates, with no decision to make, and filters by verdict', async () => {
     const candidates = [
       { url: 'http://en.wikipedia.org/wiki/A', wikidata_item_id: 'Q1', title: 'Ana', score: 0.9 },
       { url: 'http://en.wikipedia.org/wiki/B', wikidata_item_id: 'Q2', title: 'Ane', score: 0.4 },
     ]
-    const { calls, fetchMock } = mockApi([
-      { method: 'PUT', path: '/api/workspaces/w1/runs/r1/rows/0/decision', body: {} },
+    const { calls } = mockApi([
       {
         path: '/api/workspaces/w1/runs/r1/rows',
         body: {
@@ -120,7 +119,6 @@ describe('RunView', () => {
               ms: 5,
               input: { name: 'Ana' },
               output: { verdict: 'new', matches: candidates },
-              decision: null,
             },
           ],
         },
@@ -128,28 +126,44 @@ describe('RunView', () => {
       { path: '/api/workspaces/w1/runs/r1', body: run({}) },
     ])
     renderWithProviders(<RunView workspaceId="w1" runId="r1" />)
-    const select = await screen.findByLabelText('Decision for row 0')
+    const ranked = await screen.findByTestId('candidates')
+    expect(within(ranked).getByRole('link', { name: 'Q1' })).toBeInTheDocument()
+    expect(within(ranked).getByText('Ane')).toBeInTheDocument()
+    const headers = within(screen.getByRole('table')).getAllByRole('columnheader')
+    expect(headers.map((h) => h.textContent)).toEqual([
+      '#',
+      'status',
+      'verdict',
+      'matches',
+      'error',
+      'name',
+    ])
+    expect(screen.queryByLabelText('Decision for row 0')).not.toBeInTheDocument()
+
+    const show = screen.getByLabelText('Show results')
     expect(
-      within(select)
+      within(show)
         .getAllByRole('option')
         .map((o) => o.textContent),
-    ).toEqual(['—', '1. Q1 Ana (0.90)', '2. Q2 Ane (0.40)', 'none of these'])
-    fireEvent.change(select, { target: { value: 'Q2' } })
+    ).toEqual([
+      'all results',
+      'ok only',
+      'errors only',
+      'verdict: agree',
+      'verdict: conflict',
+      'verdict: new',
+      'verdict: none',
+    ])
+    fireEvent.change(show, { target: { value: 'verdict:new' } })
     await waitFor(() =>
-      expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/rows/0/decision'))).toBe(
+      expect(calls.some((c) => c.url.includes('/rows?') && c.url.includes('equals=new'))).toBe(
         true,
       ),
     )
-    const put = fetchMock.mock.calls.find(
-      (c) => (c[1] as RequestInit | undefined)?.method === 'PUT',
-    )
-    expect(put).toBeDefined()
-    const init = (put as unknown[])[1] as RequestInit
-    expect(JSON.parse(String(init.body))).toEqual({ qid: 'Q2' })
-    expect(screen.getByRole('option', { name: 'verdict: conflict' })).toBeInTheDocument()
+    expect(calls.some((c) => c.url.includes('decided'))).toBe(false)
   })
 
-  it('offers the candidates of every algorithm column in one decision', async () => {
+  it('shows the candidates of every algorithm column', async () => {
     const m = (algorithm: string, qid: string, score: number) => ({
       url: `http://www.wikidata.org/entity/${qid}`,
       wikidata_item_id: qid,
@@ -179,7 +193,6 @@ describe('RunView', () => {
                 llm_based: [m('llm_based', 'Q937', 1)],
                 rule_based: [m('rule_based', 'Q5', 0.91)],
               },
-              decision: null,
             },
           ],
         },
@@ -187,17 +200,11 @@ describe('RunView', () => {
       { path: '/api/workspaces/w1/runs/r1', body: run({}) },
     ])
     renderWithProviders(<RunView workspaceId="w1" runId="r1" />)
-    const select = await screen.findByLabelText('Decision for row 0')
-    expect(
-      within(select)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual([
-      '—',
-      '1. Q937 Albert Einstein (wikifier 0.98, llm_based selected)',
-      '2. Q5 Someone (rule_based 0.91)',
-      'none of these',
-    ])
+    expect(await screen.findAllByTestId('candidates')).toHaveLength(3)
+    expect(screen.getAllByRole('link', { name: 'Q937' })).toHaveLength(2)
+    expect(screen.getByRole('link', { name: 'Q5' })).toBeInTheDocument()
     expect(screen.getAllByText('selected')).toHaveLength(1) // the llm_based cell, not 1.00
+    expect(screen.getByText('0.91')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /Decision for row/ })).not.toBeInTheDocument()
   })
 })
