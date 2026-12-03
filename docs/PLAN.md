@@ -523,6 +523,9 @@ model.
   concurrency, script_params json, purpose, status, executor, external_id, token_hash, progress json,
   counts json, result_file_id, error, submitted_by agent|user, started_at, finished_at)
 - `run_decisions` (run_id, row, value json, decided_at) from M3
+- `neowiki_accounts` (user_id unique, username, encrypted_password, last_used_at) and
+  `neowiki_writebacks` (workspace_id, run_id, user_id, mapping json, status running|done|failed,
+  total, done, counts json, report_file_id, error, finished_at) from M7 (section 12h)
 - `conversations` (workspace_id, title), `messages` (conversation_id, position, ui_message json),
   `agent_runs` (conversation_id, model json, messages json, usage json, status, error,
   started_at, finished_at)
@@ -560,6 +563,11 @@ On disk under `ECHO_DATA_DIR`:
 - Chat: `GET/POST .../conversations`, `GET/PUT .../conversations/{cid}/messages`,
   `POST .../conversations/{cid}/chat`
 - Services: `GET /api/services`
+- NeoWiki (section 12h): `GET /api/neowiki` (on or off, the wiki, the user's account),
+  `PUT/DELETE /api/me/neowiki-account`, `POST /api/me/neowiki-account/test`,
+  `GET /api/neowiki/schemas`, `GET /api/neowiki/schemas/{name}`; `POST .../files/neowiki` (import),
+  `POST .../runs/{rid}/neowiki/preview`, `POST|GET .../runs/{rid}/neowiki/writes`,
+  `GET .../runs/{rid}/neowiki/writes/{id}`
 - Runner I/O: section 7.3
 
 A run started from the UI (`POST .../runs`) is a human action and needs no approval card.
@@ -967,7 +975,8 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   password), encrypted like the service keys (7.11) and used only by the app: never sent to the
   runner, the model or the logs, and to the browser only as the user name. "Test" signs in.
   Acceptance: stored, tested, replaced and deleted; a wrong password and an unset
-  `ECHO_NEOWIKI_URL` answer clearly.
+  `ECHO_NEOWIKI_URL` answer clearly. (Server side 2026-12-03: `neowiki_accounts`, the routes, tests;
+  the bot password is checked by signing in before it is stored.)
 - [x] M7.3 The per-record check. A pydantic model built from a Schema when it is needed
   (`create_model`): types, `required`, `multiple`, lengths, ranges and options, answering with
   NeoWiki's codes and severities. Used on import (M7.4) and on the proposed changes (M7.5); its
@@ -982,6 +991,7 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   The file keeps the Schema as it was read (`meta.neowiki`), and its summary counts the records the
   per-record check finds wanting. Acceptance: the 20 Persons of the test wiki arrive with their
   names and descriptions; no account, an unknown Schema and an unreachable wiki each say so.
+  (Server side 2026-12-03: `POST .../files/neowiki`, `neowiki/records.py`, tests.)
 - [ ] M7.5 Write-back. For a run over a NeoWiki file: a mapping (the property; where the value
   comes from, the row's decision or an output column; a template such as
   `http://www.wikidata.org/entity/{qid}`) gives each row's proposed Statement. Each row is sorted:
@@ -993,7 +1003,9 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   again, and if the property's value changed since the import, skips the row as a conflict (with
   the next NeoWiki release: its own base-revision check). One request at a time, paced; a report
   file (written, skipped and why, failed) with a link to each change. A second write-back writes
-  nothing new. Acceptance: tests against the fake for every outcome.
+  nothing new. Acceptance: tests against the fake for every outcome. (Server side 2026-12-03: the
+  preview works from the import alone; the write runs in the background, `neowiki_writebacks`, and
+  a restart marks an unfinished one failed; tests for each outcome.)
 - [ ] M7.6 The agent. It sees that a file came from NeoWiki and the Schema's properties. Tools
   `neowiki_schemas`, `neowiki_import(schema, limit)` (no card: it only reads) and
   `neowiki_write_back(run_id, mapping)` (**approval**: the card shows the wiki, the Schema, the

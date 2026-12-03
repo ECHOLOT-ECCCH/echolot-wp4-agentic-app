@@ -319,3 +319,78 @@ class ModelChoiceOut(BaseModel):
 
 class ProbeIn(BaseModel):
     model_id: str | None = Field(default=None, max_length=200)
+
+
+# -- NeoWiki (docs/PLAN.md 12h) ------------------------------------------------------------------
+
+
+class NeoWikiAccountIn(BaseModel):
+    """A bot password from the wiki's Special:BotPasswords: ``Name@bot`` and its password."""
+
+    username: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=500)
+
+
+class NeoWikiAccountOut(ApiModel):
+    username: str
+    updated_at: datetime
+    last_used_at: datetime | None
+
+
+class NeoWikiStatusOut(BaseModel):
+    """Whether this server has a NeoWiki (``ECHO_NEOWIKI_URL``) and the user's account there."""
+
+    enabled: bool
+    url: str | None
+    account: NeoWikiAccountOut | None
+
+
+class NeoWikiSchemaOut(BaseModel):
+    schema_name: str
+    description: str | None
+    dependent: bool
+    properties: list[dict[str, Any]]
+
+
+class NeoWikiImportIn(BaseModel):
+    schema_name: str = Field(min_length=1, max_length=255)
+    limit: int = Field(default=1000, ge=1, le=5000)
+
+
+class NeoWikiRowPlanOut(BaseModel):
+    """One result row in a write-back: what it would do (preview) or did (report)."""
+
+    row: int
+    subject: str | None
+    page_id: int | None
+    title: str | None
+    value: str | None
+    imported: Any
+    outcome: str
+    reason: str
+    violations: list[dict[str, Any]]
+    diff_url: str | None
+
+
+class NeoWikiPreviewOut(BaseModel):
+    wiki: str | None
+    schema_name: str | None
+    property: str
+    property_type: str
+    total: int
+    counts: dict[str, int]
+    examples: list[NeoWikiRowPlanOut]
+
+
+class NeoWikiWritebackOut(ApiModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    status: str
+    total: int
+    done: int
+    counts: dict[str, Any]
+    mapping: dict[str, Any]
+    report_file_id: uuid.UUID | None
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
