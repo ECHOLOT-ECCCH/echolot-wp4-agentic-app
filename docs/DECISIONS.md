@@ -1172,6 +1172,12 @@ workbench's own Prefect, so as not to bother ACDH; full runs there stay the aim 
   values share a cell separated by "; ", a Subject on another page shows its label (read once per
   import), and the bookkeeping the write-back needs (`_neowiki`) is left out of the file's columns.
   Scripts get the same plain record; whoever needs a related Subject's structure splits on "; ".
+- **Records link to `Special:Subject`** (owner, the same day: "the way NeoWiki envisions it"). A
+  page's automatic infobox leaves out relations to Dependent Subjects unless a Layout names them,
+  so a Person's Name and Statement do not show there; `Special:Subject/<id>` shows the record in
+  full. The import's "NeoWiki record" column and the write-back report link there, in the address
+  form the wiki reports (`siteinfo`'s server and article path). The workbench changes no Layouts
+  and no page text.
 - **Risk.** NeoWiki's REST API is v0, and its documentation asks not to build on it yet. Everything
   NeoWiki-specific stays in one module, tested against a fake and against 0.1.1, and few routes
   are used. NeoWiki has no bulk write: a write-back is one request per Subject, paced.

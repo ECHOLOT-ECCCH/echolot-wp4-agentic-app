@@ -311,7 +311,18 @@ function PreviewResult({ preview }: { preview: NeoWikiPreview }) {
             {preview.examples.map((example) => (
               <tr key={example.row}>
                 <td className={cell} title={example.title ?? ''}>
-                  {example.title ?? `row ${example.row}`}
+                  {example.record_url ? (
+                    <a
+                      href={example.record_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline underline-offset-2"
+                    >
+                      {example.title ?? `row ${example.row}`}
+                    </a>
+                  ) : (
+                    (example.title ?? `row ${example.row}`)
+                  )}
                 </td>
                 <td className={cell} title={cellTitle(example.value)}>
                   <CellValue value={example.value} />

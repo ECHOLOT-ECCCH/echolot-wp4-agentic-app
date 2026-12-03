@@ -5,7 +5,8 @@ Schema's order, several values in one cell separated by "; ". A relation to a Su
 same page (a dependent Name, Statement or Birth) shows that Subject's values in columns named by
 the path ("Birth · Timespan · Start"; a part that repeats its parent's name is left out, so a
 Person's "Name" is its Name's name). A relation to a Subject on another page shows that
-Subject's label. "NeoWiki page" links to the record's page.
+Subject's label. "NeoWiki record" links to the record's Special:Subject page, where NeoWiki shows
+it in full, the Subjects it holds included.
 
 ``_neowiki`` keeps where the record came from and the Subject's own values as they were read,
 for the write-back. It is left out of the file's columns, so the table, the run view and the CSV
@@ -16,13 +17,12 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import quote
 
 from echolot_app.neowiki.models import PageSubjects, Schema, Statement, Subject, SubjectSummary
 
 HIDDEN = "_neowiki"
 LABEL = "Label"
-PAGE = "NeoWiki page"
+RECORD = "NeoWiki record"
 SEPARATOR = "; "
 PATH = " · "
 # how deep relations to Subjects on the same page are followed
@@ -35,14 +35,14 @@ def import_record(
     schemas: dict[str, Schema],
     summary: SubjectSummary,
     labels: dict[str, str],
-    wiki: str,
+    record_url: str,
 ) -> dict[str, Any]:
     columns: dict[str, list[str]] = {}
     _collect(main, page, schemas, labels, [], 0, columns, {main.id})
     label = LABEL if LABEL not in columns else f"{LABEL} (NeoWiki)"
     record: dict[str, Any] = {label: main.label or main.display_name or ""}
     record |= {name: SEPARATOR.join(parts) if parts else None for name, parts in columns.items()}
-    record[PAGE] = page_url(wiki, summary.page_title)
+    record[RECORD] = record_url
     record[HIDDEN] = {
         "subject": main.id,
         "schema": main.schema_name,
@@ -60,12 +60,12 @@ def import_record(
 
 def ordered_columns(columns: list[str], schema: Schema) -> list[str]:
     """The file's columns in reading order: the label, the properties in the Schema's order (a
-    path by its first property), the link to the page last; never ``_neowiki``."""
+    path by its first property), the link to the record last; never ``_neowiki``."""
     label = f"{LABEL} (NeoWiki)" if f"{LABEL} (NeoWiki)" in columns else LABEL
     order = {name: i for i, name in enumerate(schema.property_definitions)}
-    middle = [c for c in columns if c not in (label, PAGE, HIDDEN)]
+    middle = [c for c in columns if c not in (label, RECORD, HIDDEN)]
     middle.sort(key=lambda c: (order.get(c.split(PATH)[0], len(order)), columns.index(c)))
-    return [c for c in (label,) if c in columns] + middle + [c for c in (PAGE,) if c in columns]
+    return [c for c in (label,) if c in columns] + middle + [c for c in (RECORD,) if c in columns]
 
 
 def targets_elsewhere(subject: Subject, page: PageSubjects, depth: int = 0) -> set[str]:
@@ -79,10 +79,6 @@ def targets_elsewhere(subject: Subject, page: PageSubjects, depth: int = 0) -> s
             elif target.id != subject.id and depth < MAX_DEPTH:
                 found |= targets_elsewhere(target, page, depth + 1)
     return found
-
-
-def page_url(wiki: str, title: str) -> str:
-    return f"{wiki}/index.php?title={quote(title.replace(' ', '_'), safe='/:()_,')}"
 
 
 def raw(statement: Statement | None) -> Any:

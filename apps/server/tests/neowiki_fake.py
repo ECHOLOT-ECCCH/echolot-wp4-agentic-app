@@ -126,6 +126,9 @@ class FakeNeoWiki:
                 return httpx.Response(200, json={"query": {"tokens": {"logintoken": "lt+\\"}}})
             token = self.csrf if self._signed_in(request) else "+\\"
             return httpx.Response(200, json={"query": {"tokens": {"csrftoken": token}}})
+        if form.get("meta") == "siteinfo":
+            general = {"server": "https://wiki.example.org", "articlepath": "/wiki/$1"}
+            return httpx.Response(200, json={"query": {"general": general}})
         if form.get("prop") == "revisions":
             page_id = int(form["pageids"])
             page = self.pages.get(page_id)

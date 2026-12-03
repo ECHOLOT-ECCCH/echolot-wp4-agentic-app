@@ -66,6 +66,7 @@ class NeoWikiClient:
         self._retries = retries
         self._retry_wait_s = retry_wait_s
         self._csrf: str | None = None
+        self._article_path: str | None = None
         self.user: str | None = None
 
     async def aclose(self) -> None:
@@ -165,6 +166,22 @@ class NeoWikiClient:
         if not revisions:
             raise NeoWikiNotFound(f"NeoWiki has no page {page_id}")
         return int(revisions[0]["revid"])
+
+    async def record_url(self, subject_id: str) -> str:
+        """Where a person opens the record in NeoWiki: its Special:Subject page, in the wiki's
+        own address form (``https://wiki.example.org/wiki/Special:Subject/s…``)."""
+        if self._article_path is None:
+            general = _dig(
+                await self._action({"action": "query", "meta": "siteinfo", "siprop": "general"}),
+                "query",
+                "general",
+            )
+            server, path = str(general.get("server") or ""), str(general.get("articlepath") or "")
+            if server.startswith("//"):
+                server = "https:" + server
+            fallback = self.url + "/index.php?title=$1"
+            self._article_path = server + path if server and "$1" in path else fallback
+        return self._article_path.replace("$1", quote(f"Special:Subject/{subject_id}", safe="/:"))
 
     # -- checking and writing -----------------------------------------------------------------
 

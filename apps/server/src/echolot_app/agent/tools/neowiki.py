@@ -86,9 +86,9 @@ async def neowiki_import(ctx: RunContext[AgentDeps], schema: str, limit: int = 1
     text: "Label", one column per property (several values in one cell, separated by "; "), the
     values of the Subjects on its page that it points to in columns named by the path (a
     Person's "Name" and "Statement"; "Birth · Timespan · Start"), labels for Subjects on other
-    pages, and "NeoWiki page", a link. `_neowiki`, hidden from the table, says where it came
-    from: scripts leave it alone, the write-back needs it. The answer says what the records lack
-    by the Schema's rules.
+    pages, and "NeoWiki record", a link to where NeoWiki shows the record in full. `_neowiki`,
+    hidden from the table, says where it came from: scripts leave it alone, the write-back needs
+    it. The answer says what the records lack by the Schema's rules.
 
     Args:
         schema: The Schema's name, e.g. "Person".

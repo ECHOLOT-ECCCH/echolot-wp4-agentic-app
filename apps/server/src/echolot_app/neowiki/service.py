@@ -42,6 +42,7 @@ from echolot_app.neowiki.models import (
 from echolot_app.neowiki.records import (
     HIDDEN,
     LABEL,
+    RECORD,
     import_record,
     ordered_columns,
     raw,
@@ -189,9 +190,11 @@ async def import_schema(
                 labels[target] = found_subject.label or found_subject.display_name or target
             except NeoWikiError:
                 labels[target] = target
+        urls = {main.id: await client.record_url(main.id) for _, _, main in read}
         wiki, account = client.url, client.user
     records = [
-        import_record(main, page, schemas, summary, labels, wiki) for summary, page, main in read
+        import_record(main, page, schemas, summary, labels, urls[main.id])
+        for summary, page, main in read
     ]
     if not records:
         raise NoSubjects(f"NeoWiki has no Subjects of the Schema {schema_name!r}")
@@ -257,6 +260,7 @@ class RowPlan:
     outcome: Outcome = "missing"
     reason: str = ""
     violations: list[dict[str, Any]] = field(default_factory=list)
+    record_url: str | None = None
     diff_url: str | None = None
 
 
@@ -283,6 +287,7 @@ def plan_row(
         subject=origin.get("subject"),
         page_id=origin.get("page_id"),
         title=origin.get("page_title") or row["input"].get(LABEL),
+        record_url=row["input"].get(RECORD),
     )
     if not plan.subject:
         plan.reason = "the record has no NeoWiki Subject"

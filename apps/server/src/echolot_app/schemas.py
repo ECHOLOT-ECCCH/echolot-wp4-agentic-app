@@ -369,6 +369,7 @@ class NeoWikiRowPlanOut(BaseModel):
     outcome: str
     reason: str
     violations: list[dict[str, Any]]
+    record_url: str | None = None
     diff_url: str | None
 
 

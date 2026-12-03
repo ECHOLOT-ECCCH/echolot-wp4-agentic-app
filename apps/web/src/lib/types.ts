@@ -318,6 +318,8 @@ export interface NeoWikiRowPlan {
   outcome: string
   reason: string
   violations: Record<string, unknown>[]
+  /** the record's Special:Subject page in NeoWiki */
+  record_url?: string | null
   diff_url: string | null
 }
 

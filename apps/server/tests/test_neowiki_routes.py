@@ -24,6 +24,7 @@ from .conftest import Workspace, upload
 from .neowiki_fake import BAROJA, BASE, PASSWORD, UNAMUNO, USER, FakeNeoWiki, person_wiki
 
 ENTITY = "http://www.wikidata.org/entity/{qid}"
+RECORD = "https://wiki.example.org/wiki/Special:Subject/"  # the fake's own address form
 EQUIVALENT = {"property": "Equivalent", "source": "decision", "template": ENTITY}
 
 
@@ -224,14 +225,14 @@ async def test_import_reads_subjects_as_plain_text(
         ],
     }
     # the table's columns: plain text, without the write-back's bookkeeping
-    assert file["meta"]["columns"] == ["Label", "Name", "Equivalent", "Statement", "NeoWiki page"]
+    assert file["meta"]["columns"] == ["Label", "Name", "Equivalent", "Statement", "NeoWiki record"]
     assert file["meta"]["hidden_columns"] == ["_neowiki"]
     unamuno, baroja = await records(client, workspace.id, file["id"])
     assert unamuno["Label"] == "Miguel de Unamuno"
     assert unamuno["Equivalent"] == "http://www.wikidata.org/entity/Q185085"
-    assert unamuno["NeoWiki page"] == f"{BASE}/index.php?title=Miguel_de_Unamuno"
+    assert unamuno["NeoWiki record"] == f"{RECORD}{UNAMUNO}"
     assert (baroja["Name"], baroja["Statement"]) == ("Pío Baroja", "Spanish novelist.")
-    assert baroja["NeoWiki page"] == f"{BASE}/index.php?title=P%C3%ADo_Baroja"
+    assert baroja["NeoWiki record"] == f"{RECORD}{BAROJA}"
     assert baroja["_neowiki"]["subject"] == BAROJA
     assert baroja["_neowiki"]["page_title"] == "Pío Baroja"
     assert baroja["_neowiki"]["statements"] == {}  # what the write-back compares with
@@ -376,6 +377,7 @@ async def test_a_write_back_writes_the_decided_values_once(
     }
     assert lines[BAROJA]["outcome"] == "written"
     assert lines[BAROJA]["diff_url"].startswith(f"{BASE}/index.php?diff=")
+    assert lines[BAROJA]["record_url"] == f"{RECORD}{BAROJA}"
     assert lines[UNAMUNO]["outcome"] == "same"
 
     again = await write_back(client, state, workspace.id, run_id, EQUIVALENT)

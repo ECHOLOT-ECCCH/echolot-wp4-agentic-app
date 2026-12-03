@@ -990,10 +990,12 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   text a non-technical reader can follow (owner, 2026-12-03): "Label", one column per property
   (several values in one cell, separated by "; "), the values of the Subjects on its page that it
   points to in columns named by the path (a Person's "Name" and "Statement"; "Birth · Timespan ·
-  Start"), the label of a Subject on another page, and "NeoWiki page", a link. `_neowiki` (where
-  the record came from, the values as read) stays in the record for the write-back but out of
-  the file's columns, so the table and the CSV export do not show it. The file keeps the Schema as it was read (`meta.neowiki`), and its summary counts the records the
-  per-record check finds wanting. Acceptance: the 20 Persons of the test wiki arrive with their
+  Start"), the label of a Subject on another page, and "NeoWiki record", a link to the record's
+  `Special:Subject` page, where NeoWiki shows it in full, its Dependent Subjects included (a
+  page's own infobox leaves them out). `_neowiki` (where the record came from, the values as
+  read) stays in the record for the write-back but out of the file's columns, so the table and
+  the CSV export do not show it. The file keeps the Schema as it was read (`meta.neowiki`), and
+  its summary counts the records the per-record check finds wanting. Acceptance: the 20 Persons of the test wiki arrive with their
   names and descriptions; no account, an unknown Schema and an unreachable wiki each say so.
   (Done 2026-12-03: `POST .../files/neowiki`, `neowiki/records.py`, "From NeoWiki" in the file
   list and a banner on the file. Through a local instance, the 20 Persons of a test wiki arrived
