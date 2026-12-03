@@ -41,8 +41,10 @@ images, Caddy, an optional runner and Prefect server; deploy/README.md)
   ECHOLOT's) exists only on the runner host. Users' service keys (Wikifier, HiTZ) are Fernet-encrypted in the
   database like model keys, reach the runner only through the once-per-run keys endpoint (never in Prefect
   parameters), and only as headers the runner's services.toml maps; never in the browser beyond the hint, the
-  model's context, logs or the sandbox (PLAN 7.11, DECISIONS 2026-11-27).
-- Approval-gated: submit_run, retry_failed, service_call, and any delete tool. Runs started by the user in the UI need no card.
+  model's context, logs or the sandbox (PLAN 7.11, DECISIONS 2026-11-27). Users' NeoWiki bot passwords are
+  Fernet-encrypted the same way and used only by the app, to talk to NeoWiki for that user: never sent to the
+  runner, the model's context, logs or the sandbox, and to the browser only as the user name (PLAN 12h).
+- Approval-gated: submit_run, retry_failed, service_call, neowiki_write_back, and any delete tool. Runs started by the user in the UI need no card.
 - Scripts reach services only through ctx.service(name). The app never executes scripts in its own process.
   On the runner they run in the sandbox container (no network, no secrets, a uid per run) and the harness
   makes their service calls; never give the sandbox a network, an env file or a secret (PLAN M6.4).

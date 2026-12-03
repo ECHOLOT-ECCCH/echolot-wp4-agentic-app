@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Pager } from '@/features/preview/RecordsTable'
+import { NeoWikiWriteBack } from '@/features/runs/NeoWikiWriteBack'
 import { RunStatusBadge } from '@/features/runs/RunStatusBadge'
 import { ApiError } from '@/lib/api'
 import { CellValue } from '@/features/preview/CellValue'
@@ -16,6 +17,7 @@ import {
   runExportUrl,
   useCancelRun,
   useDecide,
+  useFiles,
   useRetryFailed,
   useRun,
   useRunRows,
@@ -52,6 +54,7 @@ export function RunView({
   row?: number
 }) {
   const run = useRun(workspaceId, runId)
+  const files = useFiles(workspaceId)
   const cancel = useCancelRun(workspaceId)
   const retry = useRetryFailed(workspaceId)
   const open = usePreview((s) => s.open)
@@ -71,6 +74,8 @@ export function RunView({
   const done = data.progress.done ?? 0
   const errors = data.counts.error ?? data.progress.error ?? 0
   const finished = isTerminal(data.status)
+  // a run over records imported from NeoWiki can write its values back
+  const neowiki = files.data?.find((f) => f.id === data.input_file_id)?.meta.neowiki
   const onError = (error: Error) =>
     toast.error(error instanceof ApiError ? error.detail : error.message)
 
@@ -157,6 +162,14 @@ export function RunView({
         )}
         {data.error && <p className="text-destructive">{data.error}</p>}
       </div>
+      {neowiki && data.result_file_id && (
+        <NeoWikiWriteBack
+          workspaceId={workspaceId}
+          run={data}
+          origin={neowiki}
+          outputColumns={rows.data?.output_columns ?? []}
+        />
+      )}
       {data.result_file_id ? (
         <>
           <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs">

@@ -3,6 +3,7 @@ import { DownloadIcon, FileSearchIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { NeoWikiBanner } from '@/features/preview/NeoWikiBanner'
 import { Pager, RecordsTable } from '@/features/preview/RecordsTable'
 import { TextPreview } from '@/features/preview/TextPreview'
 import { RunView } from '@/features/runs/RunView'
@@ -114,6 +115,7 @@ function FileTable({
 
   return (
     <div className="flex h-full flex-col">
+      {file.meta.neowiki && <NeoWikiBanner origin={file.meta.neowiki} />}
       <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3">
         <Pager offset={offset} total={page.data?.total ?? 0} onOffset={setOffset} />
         {page.isFetching && <span className="text-muted-foreground text-xs">loading…</span>}

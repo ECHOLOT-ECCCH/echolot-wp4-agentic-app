@@ -30,11 +30,14 @@ chat, persistence and approval code being lifted, and are worth reading before t
 
 ## 1. Status
 
-- Current milestone: M3. M2 is complete (2026-10-27). M4 (accounts, own model keys, the Docker
-  Compose deployment) is built on the branch `feat/users-and-byok` (2026-11-09), ahead of M3.4:
-  see section 12e. The Prefect server will be an external one (owner, 2026-11-09): the
-  Compose stack sends runs to `ECHO_PREFECT_API_URL` and brings its own Prefect only as an
-  option. What M4.3 still lacks is a tester completing the loop with their own key.
+- Current milestone: M7, the NeoWiki round trip (owner, 2026-12-03; section 12h, DECISIONS
+  2026-12-03): records out of NeoWiki, changed in the workbench, written back under each user's
+  own account. Tested on the workbench's own Prefect.
+- M3 is still open (M3.4 below). M2 is complete (2026-10-27). M4 (accounts, own model keys, the
+  Docker Compose deployment) is built on the branch `feat/users-and-byok` (2026-11-09), ahead of
+  M3.4: see section 12e. The Prefect server will be an external one (owner, 2026-11-09): the
+  Compose stack sends runs to `ECHO_PREFECT_API_URL` and brings its own Prefect only as an option.
+  What M4.3 still lacks is a tester completing the loop with their own key.
 - M4.5, requests for an account with approval by an admin (owner, 2026-11-26), is on `main`
   (`c4344c1`; section 12e, 7.12). Its acceptance waits for a person outside the admins to go
   through it.
@@ -42,7 +45,8 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M3.4, the owner's acceptance: it needs a real ehkultura export and a model key.
+- Next task: M7.8, the owner's acceptance of the NeoWiki round trip (section 12h). M3.4, the owner's acceptance, still needs
+  a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
   sample takes 5.7 s, 200 records 53 s. Finding for the owner: ECHOLOT returned no candidate for
@@ -51,8 +55,9 @@ chat, persistence and approval code being lifted, and are worth reading before t
 - Open questions for the owner (do not block M0 and M1 on them):
   - Full runs at ACDH (owner, 2026-11-24): a full run over a whole dataset goes to ACDH's
     Prefect (3.7.7, OeAW's Kubernetes) through GitHub repositories. Everything else stays in
-    the app. The design is to settle with ACDH (DECISIONS 2026-11-24) and becomes milestone 7
-    when agreed.
+    the app. The design is to settle with ACDH (DECISIONS 2026-11-24) and becomes milestone 8
+    when agreed (milestone 7 is the NeoWiki round trip, 2026-12-03, tested on the
+    workbench's own Prefect first).
   - Whether the runner host can reach the app over HTTP (section 7.3). Needed for M2.
   - A real export of entities from ehkultura.wikibase.cloud for M3 (CSV or JSONL).
 - ECHOLOT has three reconciliation algorithms (`?algorithm=wikifier|llm_based|rule_based`,
@@ -90,6 +95,8 @@ chat, persistence and approval code being lifted, and are worth reading before t
 - 2026-12-03: a fresh start (owner): this repository and ECHOLOT's API begin again with their
   files of that day, without the earlier history; the earlier repositories are kept private as
   archives, and the hashes cited above are their commits (DECISIONS 2026-12-03).
+- 2026-12-03: milestone 7, the NeoWiki round trip, planned (owner; section 12h, DECISIONS
+  2026-12-03).
 - Last update: 2026-12-03.
 
 Update this block at the end of every task.
@@ -516,6 +523,9 @@ model.
   concurrency, script_params json, purpose, status, executor, external_id, token_hash, progress json,
   counts json, result_file_id, error, submitted_by agent|user, started_at, finished_at)
 - `run_decisions` (run_id, row, value json, decided_at) from M3
+- `neowiki_accounts` (user_id unique, username, encrypted_password, last_used_at) and
+  `neowiki_writebacks` (workspace_id, run_id, user_id, mapping json, status running|done|failed,
+  total, done, counts json, report_file_id, error, finished_at) from M7 (section 12h)
 - `conversations` (workspace_id, title), `messages` (conversation_id, position, ui_message json),
   `agent_runs` (conversation_id, model json, messages json, usage json, status, error,
   started_at, finished_at)
@@ -553,6 +563,11 @@ On disk under `ECHO_DATA_DIR`:
 - Chat: `GET/POST .../conversations`, `GET/PUT .../conversations/{cid}/messages`,
   `POST .../conversations/{cid}/chat`
 - Services: `GET /api/services`
+- NeoWiki (section 12h): `GET /api/neowiki` (on or off, the wiki, the user's account),
+  `PUT/DELETE /api/me/neowiki-account`, `POST /api/me/neowiki-account/test`,
+  `GET /api/neowiki/schemas`, `GET /api/neowiki/schemas/{name}`; `POST .../files/neowiki` (import),
+  `POST .../runs/{rid}/neowiki/preview`, `POST|GET .../runs/{rid}/neowiki/writes`,
+  `GET .../runs/{rid}/neowiki/writes/{id}`
 - Runner I/O: section 7.3
 
 A run started from the UI (`POST .../runs`) is a human action and needs no approval card.
@@ -914,6 +929,111 @@ the reasons and what stays open are in DECISIONS 2026-11-23. On the branch
   2026-11-24): `ECHO_API_DOCS`, off in the Compose deployment; ECHOLOT's `API_DOCS`, on by default
   and to be turned off where its API is public, and its image as uid 10001 (branch
   `feat/hardening` there).
+
+## 12h. Milestone 7: The NeoWiki round trip (checklist)
+
+Goal: records come out of NeoWiki, the ECHOLOT core, are changed in the workbench like any other
+dataset (reconciliation first), and the accepted results go back, each change checked by NeoWiki
+before it is made and made under the user's own NeoWiki account. The first case: Persons get their
+`Equivalent`, the Wikidata URI, from reconciliation. The reasons are in DECISIONS 2026-12-03 ("The
+NeoWiki round trip"). Runs go through the workbench's own Prefect while this is tested; full runs at
+ACDH stay the aim (milestone 8). On the branch `feat/neowiki`.
+
+What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this milestone uses it:
+- **Subjects** live on wiki pages: a page's main Subject and others. A Subject has an ID (`s` and
+  14 characters), a label, a Schema and Statements (`{"propertyType", "value"}`). A Subject of a
+  Schema that declares its Subjects dependent (ECHOLOT's Name, Statement, Identifier, Birth …) has
+  no label and lives on its host's page, which points at it with exactly one relation.
+- **Schemas** are wiki pages (`Schema:<name>`, JSON): properties with a type (text, url, number,
+  select, date, relation …) and constraints (`required`, `multiple`, lengths, ranges, options, the
+  target Schemas of a relation). A constraint is a warning unless the Schema says
+  `{"value": …, "severity": "error"}`.
+- **REST** under `rest.php/neowiki/v0` ("pre-1.0; endpoints and payloads may change"):
+  `GET subjects?schema=` (by cursor, at most 50 at a time), `GET subject/{id}?latest=1&expand=page`,
+  `GET page/{id}/subjects`, `GET schema/{name}`, `POST subject/{id}/validate` (the
+  violations a change would have; nothing is saved), `PUT subject/{id}/statements/{property}` (one
+  Statement). A write needs a session (a bot password, through the action API's login) and its
+  CSRF token in `X-CSRF-TOKEN`; each write is an ordinary page revision. A page's revision comes
+  from MediaWiki's action API (`prop=revisions`); 0.1.1's answers carry none.
+- **Checks on write:** NeoWiki answers every write with its violations, and refuses one (for a new
+  error-severity violation) only when `$wgNeoWikiEnforceValidation` is on, which 0.1.1 leaves off
+  by default; its main branch turns it on. 0.1.1 also does not refuse a write that overwrites a
+  newer edit; the main branch does since 2026-11-24, for the next release.
+
+- [x] M7.1 NeoWiki client. `apps/server/src/echolot_app/neowiki/`: pydantic models of the wire
+  format (Subjects, Statements by type, relations, Schemas with their constraints and severities,
+  violations, the answers to writes) and an async httpx client: sign-in with a bot password,
+  Schemas, a Schema's Subjects page by page, a Subject, a page's Subjects and revision, the dry
+  run, writing one Statement. `ECHO_NEOWIKI_URL` (unset: no NeoWiki). A fake NeoWiki for tests
+  (`httpx.MockTransport`) that keeps pages, revisions and Schemas and answers `required` and
+  `invalid-url` the way NeoWiki does. Acceptance: tests against the fake; the client reads a real
+  NeoWiki 0.1.1. (Done 2026-12-03: 16 tests against the fake. On a test wiki with 0.1.1 the client
+  signed in with a bot password, read the 72 Schemas, the 20 Persons, a Person's page with its
+  Name and Statement, and the page's revision; the dry run answered `invalid-url` for a bare QID
+  and nothing for a Wikidata URI.)
+- [x] M7.2 NeoWiki accounts. Settings → Keys gains the user's NeoWiki bot password (user name and
+  password), encrypted like the service keys (7.11) and used only by the app: never sent to the
+  runner, the model or the logs, and to the browser only as the user name. "Test" signs in.
+  Acceptance: stored, tested, replaced and deleted; a wrong password and an unset
+  `ECHO_NEOWIKI_URL` answer clearly. (Server side 2026-12-03: `neowiki_accounts`, the routes, tests;
+  the bot password is checked by signing in before it is stored. Done 2026-12-03 with the NeoWiki
+  card in Settings → Keys.)
+- [x] M7.3 The per-record check. A pydantic model built from a Schema when it is needed
+  (`create_model`): types, `required`, `multiple`, lengths, ranges and options, answering with
+  NeoWiki's codes and severities. Used on import (M7.4) and on the proposed changes (M7.5); its
+  compact form tells the agent a Schema's properties. NeoWiki's dry run stays the authority.
+  Acceptance: tests that load ECHOLOT's 72 Schemas. (Done 2026-12-03: `neowiki/check.py`, NeoWiki's
+  codes as documented with NeoWiki; the test over ECHOLOT's Schemas runs when
+  `ECHOLOT_T23_SCHEMAS` points at a T2.3 checkout's `schemas/`, and passed for all 72.)
+- [x] M7.4 Import. "From NeoWiki" next to upload: a Schema and how many. The app reads that
+  Schema's Subjects with the user's account into an input file, one record per Subject, in plain
+  text a non-technical reader can follow (owner, 2026-12-03): "Label", one column per property
+  (several values in one cell, separated by "; "), the values of the Subjects on its page that it
+  points to in columns named by the path (a Person's "Name" and "Statement"; "Birth · Timespan ·
+  Start"), the label of a Subject on another page, and "NeoWiki record", a link to the record's
+  `Special:Subject` page, where NeoWiki shows it in full, its Dependent Subjects included (a
+  page's own infobox leaves them out). `_neowiki` (where the record came from, the values as
+  read) stays in the record for the write-back but out of the file's columns, so the table and
+  the CSV export do not show it. The file keeps the Schema as it was read (`meta.neowiki`), and
+  its summary counts the records the per-record check finds wanting. Acceptance: the 20 Persons of the test wiki arrive with their
+  names and descriptions; no account, an unknown Schema and an unreachable wiki each say so.
+  (Done 2026-12-03: `POST .../files/neowiki`, `neowiki/records.py`, "From NeoWiki" in the file
+  list and a banner on the file. Through a local instance, the 20 Persons of a test wiki arrived
+  with their names and descriptions in 1.4 s.)
+- [x] M7.5 Write-back. For a run over a NeoWiki file: a mapping (the property; where the value
+  comes from, the row's decision or an output column; a template such as
+  `http://www.wikidata.org/entity/{qid}`) gives each row's proposed Statement. Each row is sorted:
+  already so (nothing to do), to write (the property is empty), different (it holds another value;
+  left alone unless the user chooses to replace), or refused (the per-record check, then NeoWiki's
+  dry run: any violation on the property, warnings included). The summary shows the counts with
+  examples; after the user's yes, the app writes one Statement per Subject under the user's
+  account, with an edit summary that names the run. Right before each write it reads the Subject
+  again, and if the property's value changed since the import, skips the row as a conflict (with
+  the next NeoWiki release: its own base-revision check). One request at a time, paced; a report
+  file (written, skipped and why, failed) with a link to each change. A second write-back writes
+  nothing new. Acceptance: tests against the fake for every outcome. (Server side 2026-12-03: the
+  preview works from the import alone; the write runs in the background, `neowiki_writebacks`, and
+  a restart marks an unfinished one failed; tests for each outcome. Done 2026-12-03 with the
+  "Write back to NeoWiki" section of the run view. Through a local instance on a test wiki: 8
+  Equivalents written in 4.1 s and read back, a second write-back wrote nothing.)
+- [x] M7.6 The agent. It sees that a file came from NeoWiki and the Schema's properties. Tools
+  `neowiki_schemas`, `neowiki_import(schema, limit)` (no card: it only reads) and
+  `neowiki_write_back(run_id, mapping)` (**approval**: the card shows the wiki, the Schema, the
+  property, and the counts and examples per outcome); CLAUDE.md's approval-gated list gains it. The
+  system prompt: what NeoWiki is, the round trip, and that a write-back changes a shared wiki.
+  Acceptance: with the test model, a chat goes from import to write-back. (Server side 2026-12-03:
+  the tools, plus `neowiki_preview_write_back` and `neowiki_write_back_status`; the workspace block
+  names the wiki, the account and a file's Schema; tests with a scripted model go from import to
+  an approved write-back. Done 2026-12-03 with the chat's labels and the write-back's approval
+  card, which shows NeoWiki's preview of the call before the user allows or denies it.)
+- [x] M7.7 The browser smoke check covers the round trip against a fake NeoWiki server: import,
+  run, decisions, write-back, the report. (Done 2026-12-03: `apps/server/tests/neowiki_fake_server.py`
+  serves the NeoWiki in memory; the smoke check adds the bot password, imports, runs a script,
+  previews, writes back one value from an output column and opens the report.)
+- [ ] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of
+  `demo/people-demo.csv` (without `Equivalent`): import, reconcile with ECHOLOT, decide (each match
+  checked: the file has a QID for three people only, Goya's deliberately wrong), write back; the
+  page histories show the owner's edits; a second write-back writes nothing.
 
 ## 13. System prompt (outline for `agent/prompts/system.md`)
 

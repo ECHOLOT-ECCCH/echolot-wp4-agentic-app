@@ -6,6 +6,7 @@ import { useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { FileList } from '@/features/files/FileList'
+import { NeoWikiImport } from '@/features/files/NeoWikiImport'
 import { UploadDropzone } from '@/features/files/UploadDropzone'
 import { RunList } from '@/features/runs/RunList'
 import { keys, useFiles, useRuns, useScripts } from '@/lib/queries'
@@ -56,6 +57,7 @@ export function LeftPane({ workspace }: { workspace: Workspace }) {
         <section className="flex flex-col gap-2">
           <SectionTitle>Files</SectionTitle>
           <UploadDropzone workspaceId={workspace.id} onUploaded={refresh} />
+          <NeoWikiImport workspaceId={workspace.id} />
           {files.isPending && <p className="text-muted-foreground text-xs">Loading files…</p>}
           {files.data && <FileList workspaceId={workspace.id} files={files.data} />}
         </section>

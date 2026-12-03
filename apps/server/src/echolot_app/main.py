@@ -17,12 +17,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from echolot_app import __version__
 from echolot_app.auth import CSRF_HEADER
 from echolot_app.logging import configure_logging
+from echolot_app.neowiki.service import mark_interrupted
 from echolot_app.routers import (
     admin,
     auth,
     chat,
     files,
     models,
+    neowiki,
     registration,
     runner_io,
     runs,
@@ -141,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         state = build_state(settings)
         await state.db.create_all()
+        await mark_interrupted(state)
         app.state.app = state
         state.poller.start()
         runs = {"executor": settings.executor}
@@ -152,6 +155,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await state.poller.stop()
+            for task in list(state.tasks):  # write-backs; the next start marks them failed
+                task.cancel()
             await state.runtime.drain()
             await state.executor.aclose()
             await state.catalog.aclose()
@@ -201,6 +206,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(runner_io.calls_router)
     app.include_router(services.router)
     app.include_router(chat.router)
+    app.include_router(neowiki.router)
+    app.include_router(neowiki.workspace_router)
     return app
 
 

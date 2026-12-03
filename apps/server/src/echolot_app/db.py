@@ -215,6 +215,20 @@ class ServiceKey(IdMixin, TimestampMixin, Base):
     last_used_at: Mapped[datetime | None] = mapped_column()
 
 
+class NeoWikiAccount(IdMixin, TimestampMixin, Base):
+    """A user's own NeoWiki bot password (docs/PLAN.md M7.2), the password encrypted at rest.
+    Only the app uses it, to read from and write to NeoWiki for this user: it never reaches the
+    runner, the model or the logs, and the browser sees only the user name."""
+
+    __tablename__ = "neowiki_accounts"
+    __table_args__ = (UniqueConstraint("user_id"),)
+
+    user_id: Mapped[uuid.UUID] = _fk("users.id")
+    username: Mapped[str] = mapped_column(String(255))  # a bot password's "Name@bot"
+    encrypted_password: Mapped[str] = mapped_column(Text)
+    last_used_at: Mapped[datetime | None] = mapped_column()
+
+
 class Workspace(IdMixin, TimestampMixin, Base):
     __tablename__ = "workspaces"
 
@@ -287,6 +301,25 @@ class RunDecision(Base):
     row: Mapped[int] = mapped_column(Integer, primary_key=True)
     value: Mapped[dict[str, Any]] = mapped_column(default=dict)
     decided_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class NeoWikiWriteback(IdMixin, CreatedAtMixin, Base):
+    """A run's values written to NeoWiki (docs/PLAN.md M7.5), one Statement per Subject, under
+    the account of the user who started it. ``counts`` holds the rows per outcome."""
+
+    __tablename__ = "neowiki_writebacks"
+
+    workspace_id: Mapped[uuid.UUID] = _fk("workspaces.id")
+    run_id: Mapped[uuid.UUID] = _fk("runs.id")
+    user_id: Mapped[uuid.UUID | None] = _fk("users.id", nullable=True, ondelete="SET NULL")
+    mapping: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running | done | failed
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    done: Mapped[int] = mapped_column(Integer, default=0)
+    counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    report_file_id: Mapped[uuid.UUID | None] = _fk("files.id", nullable=True, ondelete="SET NULL")
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column()
 
 
 class ServiceCall(IdMixin, CreatedAtMixin, Base):

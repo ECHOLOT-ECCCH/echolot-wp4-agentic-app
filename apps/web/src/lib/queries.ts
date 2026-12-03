@@ -13,6 +13,11 @@ import type {
   FileRecord,
   ModelChoice,
   ModelListing,
+  NeoWikiAccount,
+  NeoWikiMapping,
+  NeoWikiPreview,
+  NeoWikiStatus,
+  NeoWikiWriteback,
   ProbeResult,
   RegisterForm,
   RegistrationInfo,
@@ -54,6 +59,14 @@ export const keys = {
   conversations: (workspaceId: string) => ['workspaces', workspaceId, 'conversations'] as const,
   messages: (workspaceId: string, conversationId: string) =>
     ['workspaces', workspaceId, 'conversations', conversationId, 'messages'] as const,
+  neowiki: ['neowiki'] as const,
+  neowikiSchemas: ['neowiki', 'schemas'] as const,
+  neowikiWrites: (workspaceId: string, runId: string) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes'] as const,
+  neowikiWrite: (workspaceId: string, runId: string, writeId: string) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes', writeId] as const,
+  neowikiPreview: (workspaceId: string, runId: string, mapping: Record<string, unknown>) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-preview', mapping] as const,
 }
 
 const base = (workspaceId: string) => `/api/workspaces/${workspaceId}`
@@ -537,5 +550,157 @@ export function useDeleteServiceKey() {
   return useMutation({
     mutationFn: (name: string) => api<void>(`/api/me/service-keys/${name}`, { method: 'DELETE' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.serviceKeys }),
+  })
+}
+
+// --- NeoWiki: the user's account, import and write-back (docs/PLAN.md 12h) --------------------
+
+export function useNeoWiki() {
+  return useQuery({
+    queryKey: keys.neowiki,
+    queryFn: () => api<NeoWikiStatus>('/api/neowiki'),
+    staleTime: 60_000,
+  })
+}
+
+/** The account in the cached status: the answers carry it. A new or removed account also
+ *  drops the Schemas, which were read (or refused) with the account before. */
+function cacheNeoWikiAccount(
+  queryClient: QueryClient,
+  account: NeoWikiAccount | null,
+  { changed }: { changed: boolean },
+) {
+  queryClient.setQueryData<NeoWikiStatus>(keys.neowiki, (status) =>
+    status ? { ...status, account } : status,
+  )
+  if (changed) queryClient.removeQueries({ queryKey: keys.neowikiSchemas })
+}
+
+/** Signs in with the bot password first: stored only when NeoWiki accepts it. */
+export function useSaveNeoWikiAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { username: string; password: string }) =>
+      api<NeoWikiAccount>('/api/me/neowiki-account', { method: 'PUT', json: body }),
+    onSuccess: (account) => cacheNeoWikiAccount(queryClient, account, { changed: true }),
+  })
+}
+
+export function useTestNeoWikiAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<NeoWikiAccount>('/api/me/neowiki-account/test', { method: 'POST' }),
+    onSuccess: (account) => cacheNeoWikiAccount(queryClient, account, { changed: false }),
+  })
+}
+
+export function useDeleteNeoWikiAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<void>('/api/me/neowiki-account', { method: 'DELETE' }),
+    onSuccess: () => cacheNeoWikiAccount(queryClient, null, { changed: true }),
+  })
+}
+
+export function useNeoWikiSchemas() {
+  return useQuery({
+    queryKey: keys.neowikiSchemas,
+    queryFn: () => api<string[]>('/api/neowiki/schemas'),
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** One request to the wiki per record: it can take a while. */
+export function useImportFromNeoWiki(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { schema_name: string; limit: number }) =>
+      api<FileRecord>(`${base(workspaceId)}/files/neowiki`, { method: 'POST', json: body }),
+    // the file list has the new file before anyone opens it
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: keys.files(workspaceId), exact: true }),
+  })
+}
+
+/** What a write-back would do, as of the import: nothing is written. */
+export function useNeoWikiPreview(workspaceId: string, runId: string) {
+  return useMutation({
+    mutationFn: (mapping: NeoWikiMapping) =>
+      api<NeoWikiPreview>(`${base(workspaceId)}/runs/${runId}/neowiki/preview`, {
+        method: 'POST',
+        json: mapping,
+      }),
+  })
+}
+
+/** The same preview for a write-back the agent asks to make, on its approval card. The mapping
+ *  goes as the agent gave it, so the server checks it as the tool would. */
+export function useNeoWikiPreviewOf(
+  workspaceId: string,
+  runId: string,
+  mapping: Record<string, unknown>,
+) {
+  return useQuery({
+    queryKey: keys.neowikiPreview(workspaceId, runId, mapping),
+    queryFn: () =>
+      api<NeoWikiPreview>(`${base(workspaceId)}/runs/${runId}/neowiki/preview`, {
+        method: 'POST',
+        json: mapping,
+      }),
+    retry: false, // a refusal is an answer: not a NeoWiki run, no such property, a bad template
+  })
+}
+
+export function useStartNeoWikiWrite(workspaceId: string, runId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (mapping: NeoWikiMapping) =>
+      api<NeoWikiWriteback>(`${base(workspaceId)}/runs/${runId}/neowiki/writes`, {
+        method: 'POST',
+        json: mapping,
+      }),
+    onSuccess: (write) => {
+      queryClient.setQueryData(keys.neowikiWrite(workspaceId, runId, write.id), write)
+      void queryClient.invalidateQueries({
+        queryKey: keys.neowikiWrites(workspaceId, runId),
+        exact: true,
+      })
+    },
+  })
+}
+
+/** The run's write-backs, newest first. */
+export function useNeoWikiWrites(workspaceId: string, runId: string) {
+  return useQuery({
+    queryKey: keys.neowikiWrites(workspaceId, runId),
+    queryFn: () => api<NeoWikiWriteback[]>(`${base(workspaceId)}/runs/${runId}/neowiki/writes`),
+  })
+}
+
+const WRITE_REFRESH_MS = 2000
+
+/** One write-back, followed while it runs. When it ends, its report joins the file list. */
+export function useNeoWikiWrite(workspaceId: string, runId: string, writeId: string | null) {
+  const queryClient = useQueryClient()
+  return useQuery({
+    queryKey: keys.neowikiWrite(workspaceId, runId, writeId ?? ''),
+    queryFn: async () => {
+      const write = await api<NeoWikiWriteback>(
+        `${base(workspaceId)}/runs/${runId}/neowiki/writes/${writeId}`,
+      )
+      const before = queryClient.getQueryData<NeoWikiWriteback>(
+        keys.neowikiWrite(workspaceId, runId, write.id),
+      )
+      if (before?.status === 'running' && write.status !== 'running') {
+        void queryClient.invalidateQueries({
+          queryKey: keys.neowikiWrites(workspaceId, runId),
+          exact: true,
+        })
+        void queryClient.invalidateQueries({ queryKey: keys.files(workspaceId), exact: true })
+      }
+      return write
+    },
+    enabled: Boolean(writeId),
+    refetchInterval: (query) => (query.state.data?.status === 'running' ? WRITE_REFRESH_MS : false),
   })
 }
