@@ -94,3 +94,35 @@ export function writeQuestion(preview: NeoWikiPreview, origin: NeoWikiOrigin): s
     'Each one is an edit under your NeoWiki account.'
   )
 }
+
+/** What an import read of the records its records link to, for the banner; nothing for a file
+ *  imported before imports read them, or when there was nothing to read. */
+export function linkedText(origin: NeoWikiOrigin): string | null {
+  const follow = origin.follow
+  if (!follow) return null
+  const read = origin.linked?.read ?? 0
+  const unreadable = origin.linked?.unreadable ?? 0
+  const unused = origin.linked?.unused_paths ?? []
+  const chosen = follow.filter((p) => p !== '*')
+  const parts: string[] = []
+  if (follow.length === 0) {
+    parts.push('Linked records: their names only.')
+  } else if (follow.includes('*')) {
+    const also = chosen.length > 0 ? `, and ${chosen.join(', ')}` : ''
+    if (read > 0 || also) {
+      parts.push(
+        `Linked records read in full, one step away${also}: ${formatCount(read, 'record')}.`,
+      )
+    }
+  } else {
+    parts.push(
+      `Linked records read in full: ${chosen.join(', ')} (${formatCount(read, 'record')}).`,
+    )
+  }
+  if (unreadable > 0) {
+    const shows = unreadable === 1 ? 'shows its' : 'show their'
+    parts.push(`${formatCount(unreadable, 'linked record')} could not be read and ${shows} ID.`)
+  }
+  if (unused.length > 0) parts.push(`No record links through ${unused.join(', ')}.`)
+  return parts.length > 0 ? parts.join(' ') : null
+}

@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label'
 import { formatCount } from '@/lib/format'
 import { MAX_IMPORT } from '@/lib/neowiki'
 import { useImportFromNeoWiki, useNeoWiki, useNeoWikiSchemas } from '@/lib/queries'
+import type { NeoWikiImportRequest } from '@/lib/types'
 import { usePreview } from '@/lib/uiActions'
 
 const DEFAULT_LIMIT = 1000
@@ -41,21 +42,18 @@ export function NeoWikiImport({ workspaceId }: { workspaceId: string }) {
     if (next && importer.isError) importer.reset() // a new try starts without the old error
   }
 
-  function start(schemaName: string, limit: number) {
-    importer.mutate(
-      { schema_name: schemaName, limit },
-      {
-        onSuccess: (file) => {
-          changeOpen(false)
-          const count = file.meta.neowiki?.count ?? file.meta.record_count ?? 0
-          toast.success(`${formatCount(count, 'record')} from NeoWiki in ${file.name}`)
-          openFile(file.id)
-        },
-        onError: (error) => {
-          if (!openNow.current) toast.error(`From NeoWiki: ${error.message}`)
-        },
+  function start(request: NeoWikiImportRequest) {
+    importer.mutate(request, {
+      onSuccess: (file) => {
+        changeOpen(false)
+        const count = file.meta.neowiki?.count ?? file.meta.record_count ?? 0
+        toast.success(`${formatCount(count, 'record')} from NeoWiki in ${file.name}`)
+        openFile(file.id)
       },
-    )
+      onError: (error) => {
+        if (!openNow.current) toast.error(`From NeoWiki: ${error.message}`)
+      },
+    })
   }
 
   return (
@@ -97,20 +95,23 @@ function ImportForm({
   onImport,
 }: {
   /** The import under way, if any. */
-  pending: { schema_name: string; limit: number } | null
+  pending: NeoWikiImportRequest | null
   problem: string | null
-  onImport: (schemaName: string, limit: number) => void
+  onImport: (request: NeoWikiImportRequest) => void
 }) {
   const busy = pending !== null
   const schemas = useNeoWikiSchemas()
   const [schema, setSchema] = useState('')
   const [limit, setLimit] = useState(String(DEFAULT_LIMIT))
+  const [linked, setLinked] = useState<'read' | 'names'>('read')
   const n = Number(limit)
   const validLimit = Number.isInteger(n) && n >= 1 && n <= MAX_IMPORT
 
   function submit(event: React.FormEvent) {
     event.preventDefault()
-    if (schema && validLimit) onImport(schema, n)
+    if (!schema || !validLimit) return
+    // without follow the server reads every link one step away
+    onImport({ schema_name: schema, limit: n, ...(linked === 'names' ? { follow: [] } : {}) })
   }
 
   return (
@@ -149,6 +150,23 @@ function ImportForm({
         />
         <p className="text-muted-foreground text-xs">
           The newest first, at most {MAX_IMPORT.toLocaleString()}.
+        </p>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="neowiki-linked">Linked records</Label>
+        <select
+          id="neowiki-linked"
+          className="bg-background h-8 rounded-lg border px-2"
+          value={linked}
+          disabled={busy}
+          onChange={(e) => setLinked(e.target.value as 'read' | 'names')}
+        >
+          <option value="read">Read them too, one step away</option>
+          <option value="names">Only their names</option>
+        </select>
+        <p className="text-muted-foreground text-xs">
+          The records each record links to, such as its gender or birthplace, with their own values.
+          In the chat, the agent can choose which links to read, or go further.
         </p>
       </div>
       {pending && (

@@ -21,7 +21,16 @@ from echolot_app.settings import Settings
 from echolot_app.state import AppState
 
 from .conftest import Workspace, upload
-from .neowiki_fake import BAROJA, BASE, PASSWORD, UNAMUNO, USER, FakeNeoWiki, person_wiki
+from .neowiki_fake import (
+    BAROJA,
+    BASE,
+    PASSWORD,
+    UNAMUNO,
+    USER,
+    FakeNeoWiki,
+    linked_wiki,
+    person_wiki,
+)
 
 ENTITY = "http://www.wikidata.org/entity/{value}"
 RECORD = "https://wiki.example.org/wiki/Special:Subject/"  # the fake's own address form
@@ -197,8 +206,14 @@ async def test_schemas_and_their_properties(client: httpx.AsyncClient, wiki: Fak
     await sign_up(client)
     assert (await client.get("/api/neowiki/schemas")).json() == ["Name", "Person", "Statement"]
     person = (await client.get("/api/neowiki/schemas/Person")).json()
-    assert person["dependent"] is False
-    assert {"name": "Equivalent", "type": "url", "required": True} in person["properties"]
+    assert person["dependent"] is False and person["write_back_can_set"] == ["Equivalent"]
+    assert {
+        "name": "Equivalent",
+        "type": "url",
+        "required": True,
+        "write_back": True,
+    } in person["properties"]
+    assert person["links"] == {} and person["linked_records"] == {}
     assert (await client.get("/api/neowiki/schemas/Place")).status_code == 404
 
 
@@ -311,6 +326,88 @@ async def test_import_names_deeper_values_by_their_path(
     assert oteiza["Name"] == "Jorge Oteiza; Jorge Oteiza Enbil"
     assert oteiza["Birth · Timespan · Start"] == "1908-10-21"
     assert oteiza["Member of Group"] == "Real Sociedad Bascongada"  # its label, not its ID
+
+
+async def test_import_reads_the_records_it_links_to_one_step_away(
+    client: httpx.AsyncClient, state: AppState, workspace: Workspace
+) -> None:
+    linked = linked_wiki()
+    use(state, linked)
+    await sign_up(client)
+    file = await import_persons(client, workspace.id)
+    assert file["meta"]["columns"] == [
+        "Label",
+        "Name",
+        "Equivalent",
+        "Statement",
+        "Gender",
+        "Gender · URL",
+        "Birth · Location of Birth",
+        "Birth · Location of Birth · Equivalent",
+        "Birth · Location of Birth · Located in",
+        "NeoWiki record",
+    ]
+    origin = file["meta"]["neowiki"]
+    assert origin["follow"] == ["*"]
+    assert origin["linked"] == {"read": 2, "unreadable": 0, "unused_paths": []}
+    unamuno, baroja = await records(client, workspace.id, file["id"])
+    male = "http://www.wikidata.org/entity/Q6581097"
+    assert (baroja["Gender"], baroja["Gender · URL"], unamuno["Gender · URL"]) == (
+        "male",
+        male,
+        male,
+    )
+    assert baroja["Birth · Location of Birth"] == "San Sebastián"
+    assert baroja["Birth · Location of Birth · Equivalent"] == (
+        "http://www.wikidata.org/entity/Q10313"
+    )
+    # one step only: San Sebastián's own link keeps its label
+    assert baroja["Birth · Location of Birth · Located in"] == "Spain"
+    # each linked record is read once, with its parts and its links' labels: no label lookups
+    reads = [r.url.params.get("expand") for r in linked.requests if "/subject/" in r.url.path]
+    assert reads == ["page|relations", "page|relations"]
+
+
+async def test_import_reads_the_linked_records_chosen(
+    client: httpx.AsyncClient, state: AppState, workspace: Workspace
+) -> None:
+    use(state, linked_wiki())
+    await sign_up(client)
+    labels_only = await import_persons(client, workspace.id, follow=[])
+    assert labels_only["meta"]["neowiki"]["follow"] == []
+    assert "Gender · URL" not in labels_only["meta"]["columns"]
+    _, baroja = await records(client, workspace.id, labels_only["id"])
+    assert (baroja["Gender"], baroja["Birth · Location of Birth"]) == ("male", "San Sebastián")
+
+    deeper = await import_persons(
+        client, workspace.id, follow=["Birth > Location of Birth > Located in", "Nickname"]
+    )
+    origin = deeper["meta"]["neowiki"]
+    assert origin["follow"] == ["Birth · Location of Birth · Located in", "Nickname"]
+    assert origin["linked"] == {"read": 2, "unreadable": 0, "unused_paths": ["Nickname"]}
+    _, baroja = await records(client, workspace.id, deeper["id"])
+    # the path's links are read, each in its round; Gender, not chosen, keeps its label
+    assert baroja["Birth · Location of Birth · Equivalent"] == (
+        "http://www.wikidata.org/entity/Q10313"
+    )
+    assert baroja["Birth · Location of Birth · Located in · Equivalent"] == (
+        "http://www.wikidata.org/entity/Q29"
+    )
+    assert baroja["Gender"] == "male" and "Gender · URL" not in baroja
+
+
+async def test_a_linked_record_neowiki_does_not_give_keeps_its_id(
+    client: httpx.AsyncClient, state: AppState, workspace: Workspace
+) -> None:
+    linked = linked_wiki()
+    gone = "sGoneSubjectAb1"
+    linked.extend(UNAMUNO, {"Statement": {"propertyType": "relation", "value": [{"target": gone}]}})
+    use(state, linked)
+    await sign_up(client)
+    file = await import_persons(client, workspace.id)
+    assert file["meta"]["neowiki"]["linked"] == {"read": 2, "unreadable": 1, "unused_paths": []}
+    unamuno, _ = await records(client, workspace.id, file["id"])
+    assert unamuno["Statement"] == gone
 
 
 async def test_import_limits_and_refusals(

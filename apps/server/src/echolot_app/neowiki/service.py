@@ -16,7 +16,7 @@ import json
 import re
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -42,12 +42,15 @@ from echolot_app.neowiki.models import (
 from echolot_app.neowiki.records import (
     HIDDEN,
     LABEL,
+    MAX_STEPS,
     RECORD,
+    Follow,
+    Reader,
     import_record,
     ordered_columns,
     raw,
-    targets_elsewhere,
 )
+from echolot_app.neowiki.shape import WRITABLE_TYPES
 from echolot_app.runs.service import records_reader, result_rows
 
 if TYPE_CHECKING:  # the state builds the agent, whose tools use this module
@@ -56,8 +59,6 @@ if TYPE_CHECKING:  # the state builds the agent, whose tools use this module
 log = structlog.get_logger(__name__)
 
 MAX_IMPORT = 5000
-# the property types a write-back can set (relations and the rest come later)
-WRITABLE_TYPES = frozenset({"url", "text", "select", "date", "number"})
 
 
 class NeoWikiOff(Exception):
@@ -151,50 +152,47 @@ async def import_schema(
     workspace_id: uuid.UUID,
     schema_name: str,
     limit: int,
+    follow: list[str] | None = None,
 ) -> File:
-    """Reads a Schema's Subjects (newest first, at most ``limit``) into a new input file."""
+    """Reads a Schema's Subjects (newest first, at most ``limit``) into a new input file.
+
+    Each record comes with its parts, and with the linked records that ``follow`` names, read in
+    full: by default every link one step away (``records.Follow``). That costs about what reading
+    their labels did, one request per linked record: NeoWiki gives a record with its parts and
+    its links' labels in one answer.
+    """
     from echolot_app.routers.files import store_upload  # the routers import this module
 
     limit = max(1, min(limit, MAX_IMPORT))
-    read: list[tuple[SubjectSummary, PageSubjects, Subject]] = []
+    mains: list[tuple[SubjectSummary, Subject]] = []
     problems: Counter[tuple[str, str, str]] = Counter()
     wanting = 0
     complete = True
     async with signed_in(state, db, user_id) as client:
         schema = await client.schema(schema_name)
         schemas: dict[str, Schema] = {schema_name: schema}
+        reader = Reader(schemas, Follow.of(follow))
         check = RecordCheck(schema)
         async for summary in client.subjects(schema_name):
-            if len(read) >= limit:
+            if len(mains) >= limit:
                 complete = False
                 break
             page = await client.page_subjects(summary.page_id)
             main = page.subjects.get(summary.id)
             if main is None:
                 continue
-            for other in page.subjects.values():
-                if other.schema_name not in schemas:
-                    try:
-                        schemas[other.schema_name] = await client.schema(other.schema_name)
-                    except NeoWikiNotFound:
-                        schemas[other.schema_name] = Schema.model_validate({})
-            read.append((summary, page, main))
+            reader.add(_on_page(page), full=main.id)
+            await _read_schemas(client, schemas, page.subjects.values())
+            mains.append((summary, main))
             found = check(main.statements)
             wanting += bool(found)
             problems.update((v.property_name or "", v.code, v.severity) for v in found)
-        # the labels of the Subjects on other pages that the records point to, each read once
-        labels: dict[str, str] = {}
-        for target in sorted({t for _, page, main in read for t in targets_elsewhere(main, page)}):
-            try:
-                found_subject = await client.subject(target)
-                labels[target] = found_subject.label or found_subject.display_name or target
-            except NeoWikiError:
-                labels[target] = target
-        urls = {main.id: await client.record_url(main.id) for _, _, main in read}
+        linked = await _read_linked(client, reader, [reader.known[main.id] for _, main in mains])
+        urls = {main.id: await client.record_url(main.id) for _, main in mains}
         wiki, account = client.url, client.user
     records = [
-        import_record(main, page, schemas, summary, labels, urls[main.id])
-        for summary, page, main in read
+        import_record(reader.known[main.id], summary, reader, urls[main.id])
+        for summary, main in mains
     ]
     if not records:
         raise NoSubjects(f"NeoWiki has no Subjects of the Schema {schema_name!r}")
@@ -216,6 +214,12 @@ async def import_schema(
             "imported_at": utcnow().isoformat(),
             "count": len(records),
             "complete": complete,
+            "follow": reader.follow.listed(),
+            "linked": {
+                "read": linked,
+                "unreadable": len(reader.failed),
+                "unused_paths": reader.unused(),
+            },
             "schema_definition": schema.model_dump(mode="json", by_alias=True, exclude_none=True),
             "check": {
                 "records_wanting": wanting,
@@ -227,8 +231,63 @@ async def import_schema(
         },
     }
     await db.flush()
-    log.info("neowiki.imported", schema=schema_name, records=len(records), file_id=str(file.id))
+    log.info(
+        "neowiki.imported",
+        schema=schema_name,
+        records=len(records),
+        linked=linked,
+        file_id=str(file.id),
+    )
     return file
+
+
+async def _read_linked(client: NeoWikiClient, reader: Reader, mains: list[Subject]) -> int:
+    """Reads the linked records that the records need, one step further each round, then the
+    labels of the links left. Answers how many linked records it read in full."""
+    read = 0
+    for _ in range(MAX_STEPS):
+        wanted: set[str] = set().union(*(reader.walk(main).to_read for main in mains))
+        wanted -= reader.full | reader.failed
+        if not wanted:
+            break
+        for target in sorted(wanted):
+            try:
+                found = await client.subject_with_relations(target)
+            except NeoWikiError:
+                reader.failed.add(target)
+                continue
+            reader.add(found.values(), full=target)
+            await _read_schemas(client, reader.schemas, found.values())
+            read += 1
+    # the labels of the linked records not read in full, each read once
+    labels: set[str] = set().union(*(reader.walk(main).to_label for main in mains))
+    for target in sorted(labels):
+        try:
+            found_subject = await client.subject(target)
+            reader.labels[target] = found_subject.label or found_subject.display_name or target
+        except NeoWikiError:
+            reader.labels[target] = target
+    return read
+
+
+async def _read_schemas(
+    client: NeoWikiClient, schemas: dict[str, Schema], subjects: Iterable[Subject]
+) -> None:
+    """The Schemas of these Subjects, for their properties' order; an unknown one is empty."""
+    for subject in subjects:
+        if subject.schema_name not in schemas:
+            try:
+                schemas[subject.schema_name] = await client.schema(subject.schema_name)
+            except NeoWikiNotFound:
+                schemas[subject.schema_name] = Schema.model_validate({})
+
+
+def _on_page(page: PageSubjects) -> list[Subject]:
+    """The page's Subjects, each knowing its page."""
+    return [
+        s if s.page_id is not None else s.model_copy(update={"page_id": page.page_id})
+        for s in page.subjects.values()
+    ]
 
 
 # -- write-back -------------------------------------------------------------------------------

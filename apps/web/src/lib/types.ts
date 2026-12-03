@@ -279,6 +279,10 @@ export interface NeoWikiOrigin {
   imported_at: string
   count: number
   complete: boolean
+  /** The linked records read in full, by column path: "*" is every link one step away, []
+   *  none. Missing on files imported before imports read them (their labels only). */
+  follow?: string[]
+  linked?: { read: number; unreadable: number; unused_paths: string[] }
   schema_definition?: {
     propertyDefinitions?: Record<string, NeoWikiPropertyDefinition>
     [key: string]: unknown
@@ -296,6 +300,13 @@ export type NeoWikiOutcome =
   | 'no_value'
   | 'missing'
   | 'failed'
+
+/** An import from NeoWiki; without ``follow`` it reads every link one step away. */
+export interface NeoWikiImportRequest {
+  schema_name: string
+  limit: number
+  follow?: string[]
+}
 
 /** Which property gets which value: an output column of the run, put into a template. */
 export interface NeoWikiMapping {

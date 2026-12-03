@@ -149,6 +149,22 @@ class NeoWikiClient:
             raise NeoWikiNotFound(f"NeoWiki has no Subject {subject_id}")
         return _parse(Subject, found, f"the Subject {subject_id}")
 
+    async def subject_with_relations(self, subject_id: str) -> dict[str, Subject]:
+        """The Subject as the wiki publishes it, each with its page, together with:
+        - the Subjects it points to;
+        - for those that are its parts (dependent Subjects), what they point to in turn.
+
+        One request gives a linked record in full, and the labels of what it links to. 0.1.1
+        does not combine ``expand=relations`` with ``latest``.
+        """
+        data = await self._rest(
+            "GET", f"/subject/{_seg(subject_id)}", params={"expand": "page|relations"}
+        )
+        found = data.get("subjects") if isinstance(data, dict) else None
+        if not isinstance(found, dict) or not found.get(subject_id):
+            raise NeoWikiNotFound(f"NeoWiki has no Subject {subject_id}")
+        return {sid: _parse(Subject, s, f"the Subject {sid}") for sid, s in found.items() if s}
+
     async def page_subjects(self, page_id: int) -> PageSubjects:
         """Every Subject on a page: the main one and the others, dependent ones included."""
         data = await self._rest("GET", f"/page/{page_id}/subjects")

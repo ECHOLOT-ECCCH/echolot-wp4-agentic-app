@@ -45,7 +45,8 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.8, the owner's acceptance of the NeoWiki round trip (section 12h). M3.4, the owner's acceptance, still needs
+- Next task: M7.8, the owner's acceptance of the NeoWiki round trip (section 12h; M7.9, the agent's
+  view of a Schema and the linked records an import reads, done 2026-12-03). M3.4, the owner's acceptance, still needs
   a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
@@ -953,7 +954,9 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   `{"value": …, "severity": "error"}`.
 - **REST** under `rest.php/neowiki/v0` ("pre-1.0; endpoints and payloads may change"):
   `GET subjects?schema=` (by cursor, at most 50 at a time), `GET subject/{id}?latest=1&expand=page`,
-  `GET page/{id}/subjects`, `GET schema/{name}`, `POST subject/{id}/validate` (the
+  `GET subject/{id}?expand=page|relations` (the Subject, what it points to, and for its parts what
+  they point to, in one answer; the revision the wiki publishes, since `latest` cannot be combined
+  with it), `GET page/{id}/subjects`, `GET schema/{name}`, `POST subject/{id}/validate` (the
   violations a change would have; nothing is saved), `PUT subject/{id}/statements/{property}` (one
   Statement). A write needs a session (a bot password, through the action API's login) and its
   CSRF token in `X-CSRF-TOKEN`; each write is an ordinary page revision. A page's revision comes
@@ -993,7 +996,8 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   text a non-technical reader can follow (owner, 2026-12-03): "Label", one column per property
   (several values in one cell, separated by "; "), the values of the Subjects on its page that it
   points to in columns named by the path (a Person's "Name" and "Statement"; "Birth · Timespan ·
-  Start"), the label of a Subject on another page, and "NeoWiki record", a link to the record's
+  Start"), the label of a Subject on another page (with M7.9, by default its values too), and
+  "NeoWiki record", a link to the record's
   `Special:Subject` page, where NeoWiki shows it in full, its Dependent Subjects included (a
   page's own infobox leaves them out). `_neowiki` (where the record came from, the values as
   read) stays in the record for the write-back but out of the file's columns, so the table and
@@ -1038,6 +1042,24 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   reconciled with ECHOLOT, a rule for accepting a match agreed with the agent and written into the
   script (the file has a QID for three people only, Goya's deliberately wrong), the full run,
   write-back; the page histories show the owner's edits; a second write-back writes nothing.
+- [x] M7.9 What a record holds, and its linked records (owner, 2026-12-03: "when we pull data from
+  neowiki, we need to pull all related subjects or have a way defining what to pull").
+  `neowiki_schemas` describes a Schema in full: each property with the column an import gives it,
+  the parts of the record (Subjects of dependent Schemas on its page) with their fields, every
+  link to records on other pages by its column path, once per linked Schema what reading such a
+  record adds, and what the write-back can set (a record's own values of type url, text, select,
+  date or number; for a Person, `Equivalent` alone). It stays within what a tool's answer may
+  hold. The workspace block names, for each imported file, what the write-back can set and which
+  linked records were read. An import reads each record's links one step away in full by default
+  (`follow`, "*"), or the links chosen by their column path, further ones too (up to three links
+  away), or none (their labels only; "Only their names" in the browser). A linked record's values
+  go in columns under the link's path ("Gender · URL"). Each linked record is read once, with its
+  parts and its links' labels in one request, so reading it costs what reading its label did.
+  Acceptance: tests against the fake; ECHOLOT's 72 Schemas have a shape within the limit. (Done
+  2026-12-03. On the test wiki, two Gender Types records, male and female, and each Person's
+  Gender were added as test data; the 20 Persons arrived in 1.4 s with "Gender · URL" filled,
+  each Gender Types record read once. Person's shape is 13 KB, ECHOLOT's largest 18 KB, of the
+  24 KB a tool's answer may hold.)
 
 ## 13. System prompt (outline for `agent/prompts/system.md`)
 

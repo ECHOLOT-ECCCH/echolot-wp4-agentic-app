@@ -12,12 +12,18 @@ from pydantic import ValidationError
 from pydantic_ai import RunContext, ToolReturn
 from pydantic_ai.toolsets import FunctionToolset
 
-from echolot_app.agent.contracts import ToolResult, UiAction, error_result, to_tool_return
+from echolot_app.agent.contracts import (
+    MAX_DATA_CHARS,
+    ToolResult,
+    UiAction,
+    error_result,
+    to_tool_return,
+)
 from echolot_app.agent.deps import AgentDeps
 from echolot_app.db import NeoWikiWriteback, Workspace
 from echolot_app.neowiki import service
-from echolot_app.neowiki.check import describe
 from echolot_app.neowiki.client import NeoWikiError
+from echolot_app.neowiki.shape import fitted, schema_shape
 
 if TYPE_CHECKING:
     from echolot_app.state import AppState
@@ -41,8 +47,17 @@ OUTCOMES = {
 
 @neowiki_toolset.tool
 async def neowiki_schemas(ctx: RunContext[AgentDeps], name: str | None = None) -> ToolReturn:
-    """List NeoWiki's Schemas, or describe one: its properties with their type, whether they are
-    required or take several values, and which Schemas a relation points to.
+    """List NeoWiki's Schemas, or describe one in full, which you do before you tell the user
+    what its records hold, propose what to import, or propose a write-back. For each property:
+    its type, whether it is required or takes several values, and the column an import gives it.
+    Also:
+    - which properties the write-back can set (`write_back_can_set`);
+    - the parts of the record (Subjects on its page, such as a Person's Name), with their fields;
+    - the links to records on other pages (`links`, by column path, what neowiki_import's
+      `follow` names);
+    - for each Schema they point to, the fields that reading such a record in full adds
+      (`linked_records`), in columns under the link's path ("Gender" adds "Gender · URL").
+    A property's column is its name unless the entry says otherwise.
 
     Args:
         name: A Schema's name to describe; leave it out to list them all.
@@ -62,37 +77,46 @@ async def neowiki_schemas(ctx: RunContext[AgentDeps], name: str | None = None) -
                             summary=f"{len(names)} Schema(s) in NeoWiki", data={"schemas": names}
                         )
                     )
-                schema = await client.schema(name.strip())
+                # within what a tool's answer may hold, so that it is not cut short
+                data = fitted(await schema_shape(client, name.strip()), MAX_DATA_CHARS - 500)
             await db.commit()
     except _REFUSALS as exc:
         return error_result(str(exc))
-    data = {
-        "schema": name,
-        "description": schema.description,
-        "dependent": schema.subjects_are_dependent,
-        "properties": describe(schema),
-    }
-    return to_tool_return(
-        ToolResult(
-            summary=f"Schema {name}: {len(schema.property_definitions)} properties", data=data
-        )
+    parts = sum(1 for p in data["properties"] if "part_of_the_record" in p)
+    can_set = ", ".join(data["write_back_can_set"]) or "nothing"
+    summary = (
+        f"Schema {data['schema']}: {len(data['properties'])} properties, {parts} part(s) of the "
+        f"record, {len(data['links'])} link(s) to records on other pages; the write-back can "
+        f"set {can_set}"
     )
+    return to_tool_return(ToolResult(summary=summary, data=data))
 
 
 @neowiki_toolset.tool
-async def neowiki_import(ctx: RunContext[AgentDeps], schema: str, limit: int = 1000) -> ToolReturn:
+async def neowiki_import(
+    ctx: RunContext[AgentDeps], schema: str, limit: int = 1000, follow: list[str] | None = None
+) -> ToolReturn:
     """Read a Schema's Subjects from NeoWiki into a new input file of this workspace (newest
     first, at most `limit`). It only reads, with the user's own account. Each record is plain
-    text: "Label", one column per property (several values in one cell, separated by "; "), the
-    values of the Subjects on its page that it points to in columns named by the path (a
-    Person's "Name" and "Statement"; "Birth · Timespan · Start"), labels for Subjects on other
-    pages, and "NeoWiki record", a link to where NeoWiki shows the record in full. `_neowiki`,
-    hidden from the table, says where it came from: scripts leave it alone, the write-back needs
-    it. The answer says what the records lack by the Schema's rules.
+    text, several values in one cell separated by "; ":
+    - "Label", then one column per property;
+    - the parts of the record (Subjects on its page) in columns named by the path: a Person's
+      "Name" and "Statement", "Birth · Timespan · Start";
+    - each link to a record on another page: its label, and, when that record is read in full,
+      its values under the link's path ("Gender · URL", "Member of Group · Name");
+    - "NeoWiki record", a link to where NeoWiki shows the record in full;
+    - `_neowiki`, hidden from the table, says where the record came from. Scripts leave it alone;
+      the write-back needs it.
+    The answer says what the records lack by the Schema's rules.
 
     Args:
         schema: The Schema's name, e.g. "Person".
         limit: At most this many records (up to 5,000).
+        follow: Which linked records to read in full, by the link's column path as
+            neowiki_schemas gives it, e.g. ["Gender", "Birth · Location of Birth"]; a path
+            through a linked record ("Member of Group · Location") reads the links on its way.
+            "*" stands for every link one step away from the record. Leave it out for "*"
+            alone; [] reads none, keeping only their labels.
     """
     deps, app = ctx.deps, _app(ctx)
     if app is None:
@@ -103,15 +127,17 @@ async def neowiki_import(ctx: RunContext[AgentDeps], schema: str, limit: int = 1
             if owner is None:
                 return error_result("the workspace has no owner whose account could read NeoWiki")
             record = await service.import_schema(
-                app, db, owner, deps.workspace.id, schema.strip(), limit
+                app, db, owner, deps.workspace.id, schema.strip(), limit, follow
             )
             await db.commit()
     except _REFUSALS as exc:
         return error_result(str(exc))
     origin = record.meta["neowiki"]
     more = "" if origin["complete"] else f" (the first {origin['count']:,}; the Schema has more)"
+    linked = origin["linked"]
     summary = (
-        f"Imported {origin['count']:,} {schema} record(s) from NeoWiki into {record.name}{more}"
+        f"Imported {origin['count']:,} {schema} record(s) from NeoWiki into {record.name}{more}, "
+        f"with {linked['read']:,} linked record(s) read in full"
     )
     data = {
         "file_id": str(record.id),
@@ -119,6 +145,8 @@ async def neowiki_import(ctx: RunContext[AgentDeps], schema: str, limit: int = 1
         "records": origin["count"],
         "complete": origin["complete"],
         "columns": record.meta.get("columns"),
+        "follow": origin["follow"],
+        "linked": linked,
         "check": origin["check"],
     }
     action = UiAction(type="open_file", file_id=str(record.id))

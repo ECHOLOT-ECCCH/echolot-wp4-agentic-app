@@ -17,13 +17,13 @@ from sqlalchemy import select
 from echolot_app.db import NeoWikiWriteback
 from echolot_app.deps import CurrentUser, DbSession, State, require_workspace
 from echolot_app.neowiki import service
-from echolot_app.neowiki.check import describe
 from echolot_app.neowiki.client import (
     NeoWikiAuthError,
     NeoWikiError,
     NeoWikiNotFound,
     NeoWikiUnreachable,
 )
+from echolot_app.neowiki.shape import schema_shape
 from echolot_app.schemas import (
     FileOut,
     NeoWikiAccountIn,
@@ -114,13 +114,8 @@ async def schema_names(db: DbSession, user: CurrentUser, state: State) -> list[s
 async def schema(name: str, db: DbSession, user: CurrentUser, state: State) -> NeoWikiSchemaOut:
     with answers():
         async with service.signed_in(state, db, user.id) as client:
-            found = await client.schema(name)
-    return NeoWikiSchemaOut(
-        schema_name=name,
-        description=found.description,
-        dependent=found.subjects_are_dependent,
-        properties=describe(found),
-    )
+            found = await schema_shape(client, name)
+    return NeoWikiSchemaOut(schema_name=name, **{k: v for k, v in found.items() if k != "schema"})
 
 
 @workspace_router.post(
@@ -132,7 +127,7 @@ async def import_from_neowiki(
     """A Schema's Subjects, read with the user's account, as a new input file."""
     with answers():
         record = await service.import_schema(
-            state, db, user.id, workspace_id, body.schema_name, body.limit
+            state, db, user.id, workspace_id, body.schema_name, body.limit, body.follow
         )
     return FileOut.model_validate(record)
 

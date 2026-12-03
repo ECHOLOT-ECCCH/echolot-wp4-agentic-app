@@ -80,25 +80,6 @@ def record_model(schema: Schema, name: str = "NeoWikiRecord") -> type[BaseModel]
     )
 
 
-def describe(schema: Schema) -> list[dict[str, Any]]:
-    """A Schema's properties in short, for the agent and the browser."""
-    out = []
-    for prop, d in schema.property_definitions.items():
-        entry: dict[str, Any] = {"name": prop, "type": d.type}
-        if d.is_required:
-            entry["required"] = True
-        if d.is_multiple:
-            entry["multiple"] = True
-        if d.target_schemas:
-            entry["targets"] = d.target_schemas
-        if d.options:
-            entry["options"] = [o.id for o in d.options]
-        if d.description:
-            entry["description"] = d.description[:200]
-        out.append(entry)
-    return out
-
-
 def _rule(prop: str, definition: PropertyDefinition) -> Any:
     # the field is always run, so that a missing required property is reported too
     def check_statement(statement: Statement | None) -> Statement | None:

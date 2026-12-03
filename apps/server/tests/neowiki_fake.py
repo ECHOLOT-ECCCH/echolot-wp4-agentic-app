@@ -47,7 +47,8 @@ class FakeNeoWiki:
     # -- building a wiki ------------------------------------------------------------------------
 
     def add_schema(self, name: str, schema: dict[str, Any]) -> None:
-        self.schemas[name] = schema
+        # a copy: a test that changes its wiki's Schema leaves the module's own alone
+        self.schemas[name] = copy.deepcopy(schema)
 
     def add_page(self, title: str, main: dict[str, Any], *others: dict[str, Any]) -> int:
         """A page with a main Subject and others. A Subject with ``"host"`` is dependent on the
@@ -68,6 +69,20 @@ class FakeNeoWiki:
             "edited": f"2026-12-03T10:{len(self.pages):02d}:00Z",
         }
         return page_id
+
+    def extend(self, subject_id: str, statements: dict[str, Any], *parts: dict[str, Any]) -> None:
+        """More statements for a Subject, and more Subjects on its page (its parts)."""
+        found = self.find(subject_id)
+        assert found is not None, subject_id
+        page_id, subject = found
+        for statement in statements.values():
+            self._name_relations(statement)
+        subject["statements"] |= copy.deepcopy(statements)
+        for part in parts:
+            stored = copy.deepcopy(part)
+            for statement in stored.setdefault("statements", {}).values():
+                self._name_relations(statement)
+            self.pages[page_id]["subjects"][stored["id"]] = stored
 
     def find(self, subject_id: str) -> tuple[int, dict[str, Any]] | None:
         for page_id, page in self.pages.items():
@@ -164,7 +179,16 @@ class FakeNeoWiki:
         if request.method == "GET" and parts == ["subjects"]:
             return self._list(params)
         if request.method == "GET" and parts[0] == "subject" and len(parts) == 2:
-            return self._get_subject(parts[1], expand=params.get("expand") == "page")
+            expand = set((params.get("expand") or "").split("|"))
+            if params.get("latest") and "relations" in expand:
+                message = (
+                    "The latest parameter cannot be combined with revisionId or with "
+                    "expand=relations."
+                )
+                return httpx.Response(400, json={"message": message})
+            return self._get_subject(
+                parts[1], page_fields="page" in expand, relations="relations" in expand
+            )
         if request.method == "GET" and parts[0] == "page" and parts[2:] == ["subjects"]:
             return self._page_subjects(int(parts[1]))
         if request.method == "POST" and parts[0] == "subject" and parts[2:] == ["validate"]:
@@ -207,15 +231,46 @@ class FakeNeoWiki:
             },
         )
 
-    def _get_subject(self, subject_id: str, *, expand: bool) -> httpx.Response:
+    def _get_subject(
+        self, subject_id: str, *, page_fields: bool, relations: bool = False
+    ) -> httpx.Response:
         if not _SUBJECT_ID.match(subject_id):
             return httpx.Response(400, json={"message": f"Invalid Subject ID: {subject_id}"})
         found = self.find(subject_id)
         if found is None:
             return httpx.Response(200, json={"requestedId": subject_id, "subjects": {}})
-        page_id, _subject = found
-        view = self._view(page_id, subject_id, page_fields=expand)
-        return httpx.Response(200, json={"requestedId": subject_id, "subjects": {subject_id: view}})
+        placed = {subject_id: found[0]}
+        if relations:
+            self._place_referenced([subject_id], placed)
+        views = {
+            sid: self._view(page_id, sid, page_fields=page_fields)
+            for sid, page_id in placed.items()
+        }
+        return httpx.Response(200, json={"requestedId": subject_id, "subjects": views})
+
+    def _place_referenced(self, subject_ids: list[str], placed: dict[str, int]) -> None:
+        """As 0.1.1's ``expand=relations``: the Subjects these point to, and for those that are
+        dependent (parts), what they point to in turn."""
+        targets: list[str] = []
+        for sid in subject_ids:
+            subject = self.pages[placed[sid]]["subjects"][sid]
+            for statement in subject["statements"].values():
+                if statement.get("propertyType") != "relation":
+                    continue
+                for relation in statement.get("value", []):
+                    target = relation["target"]
+                    if target not in placed and target not in targets:
+                        targets.append(target)
+        dependent: list[str] = []
+        for target in targets:
+            found = self.find(target)
+            if found is None:
+                continue
+            placed[target] = found[0]
+            if "host" in found[1]:
+                dependent.append(target)
+        if dependent:
+            self._place_referenced(dependent, placed)
 
     def _page_subjects(self, page_id: int) -> httpx.Response:
         page = self.pages.get(page_id)
@@ -438,4 +493,90 @@ def person_wiki(*, enforce: bool = False) -> FakeNeoWiki:
             },
         },
     )
+    return wiki
+
+
+# -- the same wiki with links to records on other pages ------------------------------------------
+
+GENDER = "sGenderManAbc12"
+SPAIN = "sSpainCountry12"
+DONOSTI = "sDonostiCity123"
+BAROJA_BIRTH = "sBarojaBirthAb1"
+
+
+def _url(qid: str) -> dict[str, Any]:
+    return {"propertyType": "url", "value": [f"http://www.wikidata.org/entity/{qid}"]}
+
+
+def _link(*targets: str) -> dict[str, Any]:
+    return {"propertyType": "relation", "value": [{"target": t} for t in targets]}
+
+
+def linked_wiki(*, enforce: bool = False) -> FakeNeoWiki:
+    """``person_wiki`` with links to records on other pages, the way ECHOLOT's Schemas have them.
+    - Both Persons' Gender is the Gender Types record "male".
+    - Baroja's Birth, a part of his record, has San Sebastián as its Location of Birth.
+    - San Sebastián is a Place located in Spain, another Place."""
+    wiki = person_wiki(enforce=enforce)
+    wiki.schemas["Person"]["propertyDefinitions"] |= {
+        "Gender": {"type": "relation", "targetSchemas": ["Gender Types"]},
+        "Birth": {"type": "relation", "targetSchemas": ["Birth"]},
+    }
+    wiki.add_schema("Gender Types", {"propertyDefinitions": {"URL": {"type": "url"}}})
+    wiki.add_schema(
+        "Birth",
+        {
+            "subjectsAreDependent": True,
+            "propertyDefinitions": {
+                "Location of Birth": {"type": "relation", "targetSchemas": ["Place"]}
+            },
+        },
+    )
+    wiki.add_schema(
+        "Place",
+        {
+            "propertyDefinitions": {
+                "Equivalent": {"type": "url"},
+                "Located in": {"type": "relation", "targetSchemas": ["Place"]},
+            }
+        },
+    )
+    wiki.add_page(
+        "male",
+        {
+            "id": GENDER,
+            "label": "male",
+            "schema": "Gender Types",
+            "statements": {"URL": _url("Q6581097")},
+        },
+    )
+    wiki.add_page(
+        "Spain",
+        {
+            "id": SPAIN,
+            "label": "Spain",
+            "schema": "Place",
+            "statements": {"Equivalent": _url("Q29")},
+        },
+    )
+    wiki.add_page(
+        "San Sebastián",
+        {
+            "id": DONOSTI,
+            "label": "San Sebastián",
+            "schema": "Place",
+            "statements": {"Equivalent": _url("Q10313"), "Located in": _link(SPAIN)},
+        },
+    )
+    wiki.extend(
+        BAROJA,
+        {"Gender": _link(GENDER), "Birth": _link(BAROJA_BIRTH)},
+        {
+            "id": BAROJA_BIRTH,
+            "schema": "Birth",
+            "host": BAROJA,
+            "statements": {"Location of Birth": _link(DONOSTI)},
+        },
+    )
+    wiki.extend(UNAMUNO, {"Gender": _link(GENDER)})
     return wiki

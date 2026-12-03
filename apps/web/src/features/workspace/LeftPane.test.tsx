@@ -152,6 +152,29 @@ describe('LeftPane: from NeoWiki', () => {
     expect(screen.queryByText(/Reading up to/)).not.toBeInTheDocument()
   })
 
+  it('can keep only the names of the records each record links to', async () => {
+    const { calls } = mockApi([
+      { path: '/api/neowiki/schemas', body: ['Person'] },
+      { path: '/api/neowiki', body: { enabled: true, url: WIKI, account } },
+      { method: 'POST', path: '/api/workspaces/w1/files/neowiki', status: 201, body: imported },
+      { path: '/api/workspaces/w1/files', body: [imported] },
+    ])
+    renderWithProviders(<LeftPane workspace={workspace} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'From NeoWiki' }))
+    await screen.findByRole('option', { name: 'Person' })
+    fireEvent.change(screen.getByLabelText('Schema'), { target: { value: 'Person' } })
+    const linked = screen.getByLabelText('Linked records')
+    expect(linked).toHaveValue('read')
+    fireEvent.change(linked, { target: { value: 'names' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
+      schema_name: 'Person',
+      limit: 1000,
+      follow: [],
+    })
+  })
+
   it('shows why an import failed', async () => {
     mockApi([
       { path: '/api/neowiki/schemas', body: ['Person'] },

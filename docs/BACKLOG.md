@@ -15,3 +15,4 @@ Move an item into docs/PLAN.md when it is scheduled. Elexifier's backlog is in `
 - Publish the three images to ghcr.io from CI (tags per branch and release), so a host pulls instead of building (`IMAGE_PREFIX`, `IMAGE_TAG` in deploy/.env are ready for it).
 - Requests for an account (PLAN 7.12): an allow-list of e-mail domains that need no approval, a reason in the rejection e-mail, an admin chosen as the reviewer instead of all of them.
 - Users' service keys (PLAN 7.11): a test button per key (the app would call the service itself); sending the user's Anthropic model key to ECHOLOT's `/enrich` (`X-Anthropic-Key`) once the agent uses it.
+- NeoWiki (PLAN 12h): imports in the background with progress, like write-backs, for Schemas with thousands of records; reading the records that point at a record (0.1.1's `referencingSubjects`); writing parts of a record (an Identifier, a Name) and links (Gender), once the owner says what to write.

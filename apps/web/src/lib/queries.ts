@@ -14,6 +14,7 @@ import type {
   ModelChoice,
   ModelListing,
   NeoWikiAccount,
+  NeoWikiImportRequest,
   NeoWikiMapping,
   NeoWikiPreview,
   NeoWikiStatus,
@@ -594,7 +595,7 @@ export function useNeoWikiSchemas() {
 export function useImportFromNeoWiki(workspaceId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: { schema_name: string; limit: number }) =>
+    mutationFn: (body: NeoWikiImportRequest) =>
       api<FileRecord>(`${base(workspaceId)}/files/neowiki`, { method: 'POST', json: body }),
     // the file list has the new file before anyone opens it
     onSuccess: () =>

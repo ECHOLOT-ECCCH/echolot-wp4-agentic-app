@@ -21,6 +21,7 @@ from echolot_app.agent.tools.scripts import scripts_toolset
 from echolot_app.agent.tools.services import services_toolset
 from echolot_app.agent.tools.task import task_toolset
 from echolot_app.db import File, FileKind, NeoWikiAccount, Workspace
+from echolot_app.neowiki.shape import follow_text, writable_text
 from echolot_app.runs.poller import duration
 from echolot_app.scripts import latest_script
 from echolot_app.service_keys import SERVICE_KEYS, key_status
@@ -77,6 +78,13 @@ async def workspace_block(deps: AgentDeps) -> str:
             if origin:
                 detail += f", from NeoWiki's Schema {origin.get('schema')}"
             lines.append(f"  - {f.name} ({detail}), file_id {f.id}")
+            if origin:
+                lines.append(
+                    "    NeoWiki: the write-back can set "
+                    + writable_text(origin.get("schema_definition") or {})
+                    + "; linked records read in full: "
+                    + follow_text(origin.get("follow"))
+                )
     else:
         lines.append("- No input files yet.")
     if script is None:

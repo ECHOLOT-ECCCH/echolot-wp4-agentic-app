@@ -41,7 +41,11 @@ async def test_from_import_to_an_approved_write_back(
     listed = await call_tool(deps, "neowiki_schemas", {})
     assert listed["data"]["schemas"] == ["Name", "Person", "Statement"]
     person = await call_tool(deps, "neowiki_schemas", {"name": "Person"})
-    assert {"name": "Equivalent", "type": "url", "required": True} in person["data"]["properties"]
+    assert person["summary"] == (
+        "Schema Person: 3 properties, 2 part(s) of the record, 0 link(s) to records on other "
+        "pages; the write-back can set Equivalent"
+    )
+    assert person["data"]["write_back_can_set"] == ["Equivalent"]
 
     imported = await call_tool(deps, "neowiki_import", {"schema": "Person"})
     assert imported["summary"].startswith(
@@ -49,8 +53,13 @@ async def test_from_import_to_an_approved_write_back(
     )
     assert imported["data"]["check"]["records_wanting"] == 1
     file_id = imported["data"]["file_id"]
+    assert imported["data"]["follow"] == ["*"]
     block = await workspace_block(deps)
     assert "from NeoWiki's Schema Person" in block and "bot password there: added" in block
+    assert (
+        "NeoWiki: the write-back can set Equivalent (url); linked records read in full: every "
+        "link one step away"
+    ) in block
 
     rows = await subject_rows(client, workspace.id, file_id)
     run_id = await finished_run(

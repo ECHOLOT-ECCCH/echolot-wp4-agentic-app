@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -332,15 +332,27 @@ class NeoWikiStatusOut(BaseModel):
 
 
 class NeoWikiSchemaOut(BaseModel):
+    """A Schema's whole shape (``neowiki.shape``): its properties with the column each gives,
+    its parts with their fields, its links and what reading the linked records adds, and what
+    the write-back can set."""
+
     schema_name: str
     description: str | None
     dependent: bool
+    write_back_can_set: list[str]
     properties: list[dict[str, Any]]
+    links: dict[str, list[str]]
+    linked_records: dict[str, list[str]]
 
 
 class NeoWikiImportIn(BaseModel):
     schema_name: str = Field(min_length=1, max_length=255)
     limit: int = Field(default=1000, ge=1, le=5000)
+    # the linked records to read in full, by column path; "*" is every link one step away (the
+    # default), [] none (their labels only)
+    follow: list[Annotated[str, Field(min_length=1, max_length=500)]] | None = Field(
+        default=None, max_length=50
+    )
 
 
 class NeoWikiRowPlanOut(BaseModel):

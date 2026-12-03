@@ -1202,3 +1202,50 @@ prefect and those results will not be reviewed by a human."
   template holding `{value}`; its approval card, with the preview's counts and examples, is the one
   human step before a wiki changes.
 
+## 2026-12-03 What a record holds, and reading its linked records (M7.9)
+
+The owner, on hearing that the agent learned a Schema's properties only by asking, and not which
+of them it could write: yes to telling it, "and when we pull data from neowiki, we need to pull
+all related subjects or have a way defining what to pull".
+
+- **What ECHOLOT's records are made of.** A Person has 21 properties, 20 of them relations:
+  - its names, identifiers, birth, death, statements and occupations are parts of the record
+    (Subjects of dependent Schemas, on its page);
+  - its gender, nationality, type, groups, images and sources are links to records on other
+    pages, many of them vocabularies whose own value is a URI (Gender Types: `URL`).
+  The write-back sets a record's own values (url, text, select, date, number): for a Person,
+  `Equivalent` alone.
+- **The agent sees the whole shape** before it lists fields, proposes an import or proposes a
+  write-back. `neowiki_schemas` gives:
+  - each property with the column an import gives it;
+  - the parts, with their fields;
+  - every link, by its column path;
+  - each linked Schema's fields, once;
+  - what the write-back can set.
+  The workspace block repeats, for each imported file, what can be set and which links were read.
+  A shape that would not fit a tool's answer (24,000 characters) leaves out the descriptions, then
+  the linked Schemas' fields, and says so; ECHOLOT's largest is 18,055.
+- **Linked records are read one step away by default:** the user's "all related subjects",
+  bounded, so a linked record's own links show their labels. Reading them costs what reading their
+  labels did. NeoWiki 0.1.1 gives a Subject, what it points to, and what its parts point to in one
+  answer (`expand=relations`): each linked record is one request, and the labels of its own links
+  come with it. That answer is the revision the wiki publishes, since 0.1.1 does not combine
+  `expand=relations` with `latest`. The record's own Subjects are still read as stored now, which
+  the write-back compares against.
+- **Choosing what to read** is the import's `follow`, agreed with the user in the conversation
+  like the rest:
+  - links by their column path;
+  - "*" for every link one step away;
+  - a path through a linked record reads the links on its way, up to three links away;
+  - [] for labels only.
+  The browser offers "Read them too, one step away" or "Only their names". A chosen path no record
+  links through is reported.
+- **Not yet:**
+  - Records that point at the record are not read: NeoWiki 0.1.1's `referencingSubjects`, up to 50
+    per Subject.
+  - Nothing writes a part of a record (a new Identifier or Name) or a link (Gender). 0.1.1 has the
+    routes for both (`POST page/{id}/subjects`, a relation in `PUT …/statements/{property}`); they
+    wait for the owner's choice of what to write.
+- **Imports still run within the request.** Each record's page and each linked record is a
+  request, so an import of thousands of records with many distinct linked records takes minutes;
+  a background import is in the backlog.

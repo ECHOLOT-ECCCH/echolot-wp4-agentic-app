@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from echolot_app.neowiki.check import RecordCheck, check, describe
+from echolot_app.neowiki.check import RecordCheck, check
 from echolot_app.neowiki.models import Schema, Statement
 
 PERSONISH = Schema.model_validate(
@@ -93,12 +93,6 @@ def test_a_good_record_passes_and_unknown_properties_are_left_alone() -> None:
         "Nickname": Statement.of("text", ["not in the Schema"]),
     }
     assert RecordCheck(PERSONISH)(statements) == []
-
-
-def test_describe_gives_the_agent_a_short_schema() -> None:
-    first, second = describe(PERSONISH)[:2]
-    assert first == {"name": "Equivalent", "type": "url", "required": True}
-    assert second == {"name": "Name", "type": "text", "required": True, "multiple": True}
 
 
 T23 = os.environ.get("ECHOLOT_T23_SCHEMAS")

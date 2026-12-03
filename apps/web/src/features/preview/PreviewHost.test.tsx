@@ -118,6 +118,27 @@ describe('PreviewHost: a file from NeoWiki', () => {
     )
   })
 
+  it('says what it read of the records they link to', async () => {
+    show({ ...origin, follow: ['*'], linked: { read: 12, unreadable: 1, unused_paths: [] } })
+    const banner = await screen.findByTestId('neowiki-banner')
+    expect(banner).toHaveTextContent(
+      'Linked records read in full, one step away: 12 records. ' +
+        '1 linked record could not be read and shows its ID.',
+    )
+  })
+
+  it('says when it kept the names of linked records only, or what matched no link', async () => {
+    show({
+      ...origin,
+      follow: ['Gender', 'Nickname'],
+      linked: { read: 2, unreadable: 0, unused_paths: ['Nickname'] },
+    })
+    const chosen = await screen.findByTestId('neowiki-banner')
+    expect(chosen).toHaveTextContent(
+      'Linked records read in full: Gender, Nickname (2 records). No record links through Nickname.',
+    )
+  })
+
   it('shows no banner for other files', async () => {
     act(() => usePreview.getState().openFile('f1'))
     renderWithProviders(<PreviewHost workspaceId="w1" />)
