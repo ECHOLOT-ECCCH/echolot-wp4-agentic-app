@@ -968,11 +968,13 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   runner, the model or the logs, and to the browser only as the user name. "Test" signs in.
   Acceptance: stored, tested, replaced and deleted; a wrong password and an unset
   `ECHO_NEOWIKI_URL` answer clearly.
-- [ ] M7.3 The per-record check. A pydantic model built from a Schema when it is needed
+- [x] M7.3 The per-record check. A pydantic model built from a Schema when it is needed
   (`create_model`): types, `required`, `multiple`, lengths, ranges and options, answering with
   NeoWiki's codes and severities. Used on import (M7.4) and on the proposed changes (M7.5); its
   compact form tells the agent a Schema's properties. NeoWiki's dry run stays the authority.
-  Acceptance: tests that load ECHOLOT's 72 Schemas.
+  Acceptance: tests that load ECHOLOT's 72 Schemas. (Done 2026-12-03: `neowiki/check.py`, NeoWiki's
+  codes as documented with NeoWiki; the test over ECHOLOT's Schemas runs when
+  `ECHOLOT_T23_SCHEMAS` points at a T2.3 checkout's `schemas/`, and passed for all 72.)
 - [ ] M7.4 Import. "From NeoWiki" next to upload: a Schema and how many. The app reads that
   Schema's Subjects with the user's account into an input file, one record per Subject:
   `_neowiki` (Subject ID, page ID and title, revision), the label, and each Statement as plain
