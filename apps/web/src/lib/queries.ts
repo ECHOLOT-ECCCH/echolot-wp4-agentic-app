@@ -348,13 +348,15 @@ export function refreshAfterAction(
   }
 }
 
-/** Refetch what an agent turn can change: files, task notes, script versions, runs. */
+/** Refetch what an agent turn can change: files, task notes, script versions, runs, mappings,
+ *  the setup for reading pages. */
 export function refreshAfterTurn(queryClient: QueryClient, workspaceId: string) {
   void queryClient.invalidateQueries({ queryKey: keys.files(workspaceId), exact: true })
   void queryClient.invalidateQueries({ queryKey: keys.task(workspaceId) })
   void queryClient.invalidateQueries({ queryKey: keys.scripts(workspaceId), exact: true })
   void queryClient.invalidateQueries({ queryKey: keys.runs(workspaceId), exact: true })
   void queryClient.invalidateQueries({ queryKey: keys.mappings(workspaceId), exact: true })
+  void queryClient.invalidateQueries({ queryKey: ['workspaces', workspaceId, 'annotation'] })
 }
 
 // --- accounts (docs/PLAN.md 7.11) --------------------------------------------------------------

@@ -412,7 +412,7 @@ are. `UiAction.type` becomes one of `open_file`, `open_task`, `open_script`, `op
 | `cancel_run(run_id)` | |
 | `annotation_status` | the files of pages, the setup's latest version, pages per outcome with it, the last run, the models offered (M10.3) |
 | `annotation_survey(file_ids=None, model=None)` | **approval**; three pages, spread over the files, to a vision model on OpenRouter: what they hold |
-| `annotation_setup(setup, note)` | saves a version of the setup, a draft |
+| `annotation_setup(setup, questions, answered?, not_needed?, note?)` | saves the setup and where its questions stand (a draft is changed in place; after an agreed version, a new version); the chat's setup panel shows it |
 | `annotation_agree(version, purpose)` | **approval**; the card shows the setup as a table; agreeing covers the five-page preview |
 | `annotation_preview(pages=None)` | five pages read with the agreed setup; opens the first, regions drawn |
 | `annotation_run(purpose)` | **approval**; every page not yet read with the agreed setup, in the background |
@@ -1232,6 +1232,15 @@ module can take over the reading later (M10.1; DECISIONS 2026-12-14, second entr
   opinion; duplicates; pages to leave out; one instruction in the user's words. Then the setup as a
   short table on an approval card, a preview on 5 pages shown in the viewer, corrections in
   conversation, then the full run. No setup screen.
+  (First part done 2026-12-14, after the owner's first try, where the agent's first question was
+  not one of the setup's: the setup's questions are fixed and asked in order (`leave_out`,
+  `tables`, `figures`, `names`, then `duplicates`, `positions`, `model` only if the user raises
+  them, and `instructions` last, where anything else the survey noticed is offered); the agent
+  numbers them and saves after each answer (`annotation_setup` with `questions`, `answered`,
+  `not_needed`; the draft is changed in place, `annotation_setups.progress`); a panel above the
+  chat shows the setup filling in, each row chosen, asked now, to ask, or usual (with why not
+  asked), and the agree card shows the same table. Still to do: acceptance with a real model,
+  the prompt refined on real pages.)
 - [ ] M10.5 Results as workspace files: `records`, `mentions` and `entities` as records (trees for
   an entity's mentions), ready for reconciliation with ECHOLOT and the NeoWiki write-back by a
   mapping; the IIIF manifest and annotations downloadable.

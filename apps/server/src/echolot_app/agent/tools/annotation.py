@@ -28,7 +28,16 @@ from echolot_app.agent.deps import AgentDeps
 from echolot_app.annotation import jobs
 from echolot_app.annotation.jobs import AnnotationError, PageRef
 from echolot_app.annotation.models import SUGGESTED, AnnotationNotReady
-from echolot_app.annotation.setup import Setup, agree, get_setup, latest_setup, save_setup
+from echolot_app.annotation.setup import (
+    Progress,
+    Setup,
+    Topic,
+    agree,
+    get_setup,
+    latest_setup,
+    progress_of,
+    save_setup,
+)
 from echolot_app.db import AnnotationPage, AnnotationRun, AnnotationSetup, Author, Workspace
 
 annotation_toolset: FunctionToolset[AgentDeps] = FunctionToolset()
@@ -126,26 +135,54 @@ async def annotation_survey(
 
 @annotation_toolset.tool
 async def annotation_setup(
-    ctx: RunContext[AgentDeps], setup: Setup, note: str | None = None
+    ctx: RunContext[AgentDeps],
+    setup: Setup,
+    questions: list[Topic],
+    answered: list[Topic] | None = None,
+    not_needed: dict[Topic, str] | None = None,
+    note: str | None = None,
 ) -> ToolReturn:
-    """Save the setup you and the user have arrived at as a new version (a draft until the
-    user agrees it with annotation_agree). Give every field: what the user chose, the usual
-    answer otherwise. A page already read with the same question is not read again.
+    """Save the setup and where its questions stand; the user sees it fill in, in a panel
+    above the chat. Call it right after the survey, with the usual setup, the questions you will
+    ask and why the others are not needed; then again after each answer, with the setup changed
+    and the topic added to ``answered``. A draft is changed in place; after an agreed version it
+    becomes a new version. When every question is answered, ask the user to agree it
+    (annotation_agree).
 
     Args:
-        setup: How the pages are read.
+        setup: How the pages are read: what the user chose, the usual answer otherwise.
+        questions: The topics you ask, only those these pages call for: leave_out (envelopes,
+            blank pages), tables, figures (figures and stamps), names; duplicates, positions
+            and model only if the user raised them; always instructions last (anything else,
+            where you may offer what the survey noticed, e.g. restoring accents).
+        answered: The topics the user has answered so far.
+        not_needed: For a usual topic you do not ask, why, from the survey (e.g. tables:
+            "no tables on the pages").
         note: Why this version, in a few words.
     """
     deps, app = ctx.deps, ctx.deps.app
     if app is None:
         return error_result(OFF)
+    progress = Progress(questions=questions, answered=answered or [], not_needed=not_needed or {})
     async with deps.session() as db:
-        row = await save_setup(db, deps.workspace.id, setup, note=note, author=Author.AGENT)
+        row = await save_setup(
+            db, deps.workspace.id, setup, note=note, author=Author.AGENT, progress=progress
+        )
         await db.commit()
-        data = _setup_data(row, app.settings.annotation_model)
-    return to_tool_return(
-        ToolResult(summary=f"Setup version {row.version} saved (a draft)", data=data or {})
-    )
+        data = _setup_data(row, app.settings.annotation_model) or {}
+    view = progress.view(setup, app.settings.annotation_model)
+    kind = "agreed" if row.agreed_at else "a draft"
+    if view["next"]:
+        summary = (
+            f"Setup version {row.version} ({kind}): {view['answered']} of {view['questions']} "
+            f"answered; ask question {view['number']} of {view['questions']}: {view['next_what']}"
+        )
+    else:
+        summary = (
+            f"Setup version {row.version} ({kind}): every question answered; ask the user to "
+            "agree it (annotation_agree)"
+        )
+    return to_tool_return(ToolResult(summary=summary, data=data))
 
 
 @annotation_toolset.tool(requires_approval=True)
@@ -557,7 +594,7 @@ def _setup_data(row: AnnotationSetup | None, default_model: str) -> dict[str, An
         "version": row.version,
         "agreed": row.agreed_at is not None,
         "setup": row.setup,
-        "table": setup.table(default_model),
+        "questions": progress_of(row).view(setup, default_model),
         "note": row.note,
     }
 

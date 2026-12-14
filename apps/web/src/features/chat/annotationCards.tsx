@@ -1,5 +1,7 @@
 import { formatCount } from '@/lib/format'
 import { useAnnotationState } from '@/lib/queries'
+import type { SetupRow } from '@/lib/types'
+import { cn } from 'cn'
 
 /** What the user approves when pages are read (docs/PLAN.md M10.3): the pages go to a model on
  *  OpenRouter with the user's own key, and the account is charged. */
@@ -36,27 +38,66 @@ export function AnnotationSurveyArgs({ argsText, workspaceId }: ArgsProps) {
   )
 }
 
+const HOW: Record<NonNullable<SetupRow['state']>, string> = {
+  chosen: 'you chose',
+  asking: 'asking now',
+  'to ask': 'to ask',
+  'not needed': 'usual, not asked',
+  usual: 'usual',
+}
+
+/** The setup as a table: each topic, what was chosen, and how it was settled. */
+export function SetupTable({ rows }: { rows: SetupRow[] }) {
+  return (
+    <table className="w-full text-xs" data-testid="setup-table">
+      <tbody>
+        {rows.map((row) => (
+          <tr
+            key={row.what}
+            className={cn('border-b last:border-0', row.state === 'asking' && 'bg-accent/60')}
+            data-state={row.state}
+          >
+            <th className="text-muted-foreground py-1 pr-3 text-left align-top font-normal">
+              {row.what}
+            </th>
+            <td className="py-1 align-top">
+              {row.state === 'to ask' || row.state === 'asking' ? (
+                <span className="text-muted-foreground">usual: {row.choice}</span>
+              ) : (
+                row.choice
+              )}
+              {row.why && <span className="text-muted-foreground block">{row.why}</span>}
+            </td>
+            {row.state && (
+              <td
+                className={cn(
+                  'py-1 pl-2 text-right align-top whitespace-nowrap',
+                  row.state === 'chosen' || row.state === 'asking'
+                    ? 'font-medium'
+                    : 'text-muted-foreground',
+                )}
+              >
+                {HOW[row.state]}
+              </td>
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 export function AnnotationAgreeArgs({ argsText, workspaceId }: ArgsProps) {
   const args = parseArgs(argsText)
   const version = typeof args.version === 'number' ? args.version : null
   const state = useAnnotationState(workspaceId, version)
-  const table = state.data?.setup?.table
+  const setup = state.data?.setup
+  const rows = setup?.questions?.rows ?? setup?.table
   return (
     <div className="flex flex-col gap-2 px-3 py-2 text-sm" data-testid="annotation-agree-args">
       {typeof args.purpose === 'string' && <p className="font-medium">{args.purpose}</p>}
-      {table ? (
-        <table className="text-xs">
-          <tbody>
-            {table.map((row) => (
-              <tr key={row.what} className="border-b last:border-0">
-                <th className="text-muted-foreground py-1 pr-3 text-left font-normal">
-                  {row.what}
-                </th>
-                <td className="py-1">{row.choice}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {rows ? (
+        <SetupTable rows={rows} />
       ) : (
         <p className="text-muted-foreground text-xs">
           {state.isError ? 'This version of the setup was not found.' : 'Loading the setup…'}

@@ -210,21 +210,53 @@ async def test_from_survey_to_a_full_run(
     # a draft is not read until the user agrees it
     early = await call_tool(deps, "annotation_preview", {})
     assert "ask the user to agree it" in early["data"]["error"]
+    # the setup's questions: one draft fills in as the user answers
+    questions = {"questions": ["names", "instructions", "tables"], "not_needed": {}}
+    asked = await call_tool(
+        deps,
+        "annotation_setup",
+        {"setup": {}, **questions, "not_needed": {"figures": "no figures on the pages"}},
+    )
+    assert asked["summary"] == (
+        "Setup version 1 (a draft): 0 of 3 answered; ask question 1 of 3: Tables"
+    )
+    view = asked["data"]["questions"]
+    by_topic = {r["topic"]: r for r in view["rows"]}
+    assert [r["topic"] for r in view["rows"]][:4] == ["leave_out", "tables", "figures", "names"]
+    assert by_topic["tables"]["state"] == "asking" and by_topic["names"]["state"] == "to ask"
+    assert by_topic["figures"] == {
+        "topic": "figures",
+        "what": "Figures and stamps",
+        "choice": "described",
+        "state": "not needed",
+        "why": "no figures on the pages",
+    }
+    assert by_topic["leave_out"]["state"] == "usual"
+    await call_tool(deps, "annotation_setup", {"setup": {}, **questions, "answered": ["tables"]})
     saved = await call_tool(
         deps,
         "annotation_setup",
         {
             "setup": {"names": ["person", "date"], "instructions": "Keep the old spelling."},
+            **questions,
+            "answered": ["tables", "names", "instructions"],
             "note": "people and dates",
         },
     )
-    assert saved["summary"] == "Setup version 2 saved (a draft)"
-    assert {"what": "Names", "choice": "person, date"} in saved["data"]["table"]
+    assert saved["summary"] == (
+        "Setup version 1 (a draft): every question answered; ask the user to agree it "
+        "(annotation_agree)"
+    )
+    rows = {r["topic"]: r for r in saved["data"]["questions"]["rows"]}
+    assert rows["names"]["choice"] == "person, date" and rows["names"]["state"] == "chosen"
+    panel = (await client.get(f"/api/workspaces/{workspace.id}/annotation")).json()
+    assert panel["setup"]["version"] == 1 and panel["setup"]["agreed"] is False
+    assert panel["setup"]["questions"]["answered"] == 3
     agreed = await call_gated_tool(
-        deps, "annotation_agree", {"version": 2, "purpose": "Read the baptisms"}
+        deps, "annotation_agree", {"version": 1, "purpose": "Read the baptisms"}
     )
     assert agreed is not None and agreed["data"]["agreed"] is True
-    card = (await client.get(f"/api/workspaces/{workspace.id}/annotation?version=2")).json()
+    card = (await client.get(f"/api/workspaces/{workspace.id}/annotation?version=1")).json()
     assert card["setup"]["agreed"] is True and card["pages"] == 4
     assert card["counts"] == {"not read": 4} and card["model"] == "google/gemini-3.7-flash"
     missing = await client.get(f"/api/workspaces/{workspace.id}/annotation?version=9")
@@ -281,7 +313,17 @@ async def test_from_survey_to_a_full_run(
     )
     block = await workspace_block(deps)
     assert "register.tif (3 pages, a scan or PDF)" in block
-    assert "Reading pages: setup version 2, agreed; 2 read, 1 skipped, 1 left" in block
+    assert "Reading pages: setup version 1, agreed; 2 read, 1 skipped, 1 left" in block
+
+    # a change after the agreed version is a new version, a draft
+    changed = await call_tool(
+        deps,
+        "annotation_setup",
+        {"setup": {"names": ["person"]}, "questions": ["names"], "answered": ["names"]},
+    )
+    assert changed["summary"].startswith("Setup version 2 (a draft): every question answered")
+    block = await workspace_block(deps)
+    assert "Reading pages: setup version 2, a draft" in block
 
 
 async def test_a_refused_key_ends_the_run(

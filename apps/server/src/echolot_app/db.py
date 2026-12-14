@@ -341,6 +341,8 @@ class AnnotationSetup(IdMixin, CreatedAtMixin, Base):
     note: Mapped[str | None] = mapped_column(Text)
     author: Mapped[str] = mapped_column(String(16))
     agreed_at: Mapped[datetime | None] = mapped_column()
+    # where the setup's questions stand (``annotation.setup.Progress``), M10.4
+    progress: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class AnnotationRun(IdMixin, CreatedAtMixin, Base):
@@ -462,6 +464,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str, bool]] = [
     # users' own service keys (7.11, 2026-11-27): the runner fetches a run's keys once
     ("runs", "keys_sent_at", "DATETIME", False),
     ("service_calls", "keys_sent_at", "DATETIME", False),
+    # the setup's questions, where they stand (PLAN M10.4)
+    ("annotation_setups", "progress", "JSON", False),
 ]
 
 

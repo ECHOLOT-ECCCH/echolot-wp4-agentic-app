@@ -69,11 +69,35 @@ export interface PageAnnotations {
 }
 
 /** Where reading the workspace's pages stands, for the approval cards. */
+/** One row of the setup: a topic, what was chosen, and how it was settled (PLAN M10.4). */
+export interface SetupRow {
+  topic?: string
+  what: string
+  choice: string
+  state?: 'chosen' | 'asking' | 'to ask' | 'not needed' | 'usual'
+  why?: string
+}
+
+/** Where the setup's questions stand. */
+export interface SetupQuestions {
+  rows: SetupRow[]
+  questions: number
+  answered: number
+  next: string | null
+  next_what: string | null
+  number: number | null
+}
+
 export interface AnnotationState {
   pages: number
   counts: Record<string, number>
   model: string
-  setup: { version: number; agreed: boolean; table: { what: string; choice: string }[] } | null
+  setup: {
+    version: number
+    agreed: boolean
+    table: SetupRow[]
+    questions?: SetupQuestions
+  } | null
 }
 
 export interface FileRecord {

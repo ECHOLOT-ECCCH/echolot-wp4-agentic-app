@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from echolot_app.annotation import jobs
-from echolot_app.annotation.setup import Setup, get_setup
+from echolot_app.annotation.setup import Setup, get_setup, progress_of
 from echolot_app.deps import CurrentSettings, DbSession, require_workspace
 
 router = APIRouter(
@@ -27,7 +27,7 @@ async def annotation_state(
     version: int | None = Query(default=None, ge=1),
 ) -> dict[str, Any]:
     """The files of pages, a version of the setup (the latest without ``version``) as a short
-    table, and the pages per outcome with it."""
+    table with where its questions stand, and the pages per outcome with it."""
     row = await get_setup(db, workspace_id, version)
     if version is not None and row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"There is no setup version {version}")
@@ -51,5 +51,6 @@ async def annotation_state(
             "version": row.version,
             "agreed": row.agreed_at is not None,
             "table": setup.table(settings.annotation_model),
+            "questions": progress_of(row).view(setup, settings.annotation_model),
         },
     }
