@@ -45,9 +45,10 @@ chat, persistence and approval code being lifted, and are worth reading before t
   in Settings → Keys, the agent says when one is missing, and no server keys stand in
   (DECISIONS 2026-11-27, 7.11). On `main` (`5e70b2a`, with ECHOLOT's `85e61c8`). Its acceptance
   waits for the owner's own Wikifier and HiTZ keys.
-- Next task: M7.8, the owner's acceptance of the round trip, now with records as trees and the
-  mapping that writes any field (M7.10 to M7.13 done 2026-12-03; section 12h, DECISIONS
-  2026-12-03 "Records as trees, and a mapping that writes any field"). M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
+- M7, the NeoWiki round trip, is done (M7.8 accepted by the owner 2026-12-14; on `main` as
+  `967c6de`). Next: provenance (M9, section 12i) and image annotation (M10, section 12j), both
+  planned 2026-12-14 and waiting for the owner's answers to their open questions.
+  M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
   sample takes 5.7 s, 200 records 53 s. Finding for the owner: ECHOLOT returned no candidate for
@@ -1041,11 +1042,13 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   run, decisions, write-back, the report. (Done 2026-12-03: `apps/server/tests/neowiki_fake_server.py`
   serves the NeoWiki in memory; the smoke check adds the bot password, imports, runs a script,
   previews, writes back one value from an output column and opens the report.)
-- [ ] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of
+- [x] M7.8 Owner acceptance on a test wiki with ECHOLOT's Schemas and the Persons of
   `demo/people-demo.csv` (without `Equivalent`), all in the conversation: import, a sample
   reconciled with ECHOLOT, a rule for accepting a match agreed with the agent and written into the
   script (the file has a QID for three people only, Goya's deliberately wrong), the full run,
   write-back; the page histories show the owner's edits; a second write-back writes nothing.
+  (Done 2026-12-14: the owner considers it accepted, after the live write-backs of M7.11 to M7.13
+  on the test wiki; PR #2 merged into `main` as `967c6de`.)
 - [x] M7.9 What a record holds, and its linked records (owner, 2026-12-03: "when we pull data from
   neowiki, we need to pull all related subjects or have a way defining what to pull").
   `neowiki_schemas` describes a Schema in full: each property with the column an import gives it,
@@ -1118,6 +1121,83 @@ What NeoWiki 0.1.1 (the latest release, 2026-11-04) offers, as far as this miles
   typed "Wikidata", an Identifier Types record added as test data) and a Birth on the way to
   its place, Barcelona and Málaga created as Places, in 4.1 s; read back; a fresh import and a
   second write-back wrote nothing.)
+
+## 12i. Milestone 9: Provenance (plan, 2026-12-14)
+
+A partner wrote a provenance library (`echolot-prov`, CC0, v0.1.0, envelope schema 1.1) and a fork
+of this app in which the runner's harness builds an envelope per record and appends it to a JSON page
+`Provenance/...` in NeoWiki, under one wiki account whose password is on the runner host. The
+library is worth using; the place is not: a wiki password on the runner and a route out from it
+break 7.11 and M6.1, the edits carry no user and no approval, and nothing ties the pages to the
+Subjects our write-back edits (DECISIONS 2026-12-14).
+
+The plan: provenance is made where the change becomes real, at the write-back the user approved.
+
+- [ ] M9.1 Scripts may declare how a record was decided: `ctx.provenance` (method, parameters,
+  confidence, candidate rank, sources), carried back as a reserved `_provenance` field of the
+  result row. Optional, never a reason for a record to fail. `input_file` (name, sha256, format)
+  goes into the runner params. Contract 7.1 to 7.3 amended once, here.
+- [ ] M9.2 The write-back builds an envelope with `echolot-prov` for every change it writes: the
+  NeoWiki Subject and property, the run, the script and mapping versions, the model, the
+  declaration from M9.1 or, without one, what the result columns say; validation by the user who
+  approved, at the approval's time. Envelopes are kept in the app's database with the write-back.
+- [ ] M9.3 Where envelopes go in NeoWiki (owner and partner to choose): (a) the partner's
+  `Provenance/` JSON pages, written with the user's own bot password in the same write-back; or
+  (b) a NeoWiki Schema for provenance, as Subjects linked to the record. Off by a setting until
+  chosen.
+- [ ] M9.4 The record view shows a change's provenance next to the value, and the write-back report
+  links to it. Export as JSON (the envelopes) and PROV-O (Turtle), with the library's mapping.
+- [ ] M9.5 Acceptance: the M7.8 round trip again; every written value has an envelope naming the
+  user, the run and the rule; a second write-back adds none.
+
+Open questions for the partner: attribution (curator, not a shared bot), envelopes as JSON pages or
+Subjects, the base IRI instead of a demo domain, whether unapproved run results get provenance at
+all, the libraries released from the ECHOLOT organisation rather than git dependencies on a personal
+repository, and duplicate appends and page growth. ECHOLOT API: the partner's OpenAI provider for
+`/enrich` is clean but takes only a server key; it goes in once it also takes the user's key as a
+header (M4.6), so a separate pull request to the API, not part of M9.
+
+## 12j. Milestone 10: Image annotation in the chat (plan, 2026-12-14)
+
+`echolot-annotate` (WP4.4, MIT) reads pages (images, PDFs): layout, a classifier, OCR and
+description models behind an OpenAI-compatible endpoint (local mlx-vlm or vLLM; a GPU or Apple
+silicon), names tagged, entities grouped. It writes W3C Web Annotations, a IIIF manifest and CSVs
+(`records`, `mentions`, `entities`, the latter with empty `neowiki_match_*` columns). It has an
+HTTP API (asynchronous jobs), a setup screen of four steps with buttons, and a chat agent with a
+setup script (`annotation-setup.md`) that already asks one question at a time.
+
+The owner (2026-12-14): annotation moves into the workbench's chat, and instead of buttons and
+options the agent guides the user through the setup as a scenario.
+
+- [ ] M10.1 The service: `echolot-annotate` runs beside ECHOLOT on the internal network `runs`,
+  reached only by the app, with no route out unless cloud models are allowed. Its API is called by
+  the app (not by scripts: a project is a stateful job, not a call per record). Agreed with its
+  authors: authentication, jobs that survive a restart, one project per workspace.
+- [ ] M10.2 Pages in the workbench: uploads accept images and PDFs (as a folder of pages), and the
+  middle pane gets a page viewer with the annotations drawn over the page (IIIF and Web
+  Annotations, no viewer loaded from a CDN). A `UiAction` opens a page.
+- [ ] M10.3 The agent's annotation tools, mirroring the module's: `annotation_survey` (what the
+  pages hold), `annotation_propose` (a setup from the answers), `annotation_agree` (approval-gated),
+  `annotation_preview` (5 pages), `annotation_needs_attention`, `annotation_retry` /
+  `annotation_leave` (gated), `annotation_run` (gated), `annotation_entities`. Contracts 7.8 and
+  7.9 amended.
+- [ ] M10.4 The scenario, in the system prompt and a guide: after an upload the agent surveys and
+  says what it sees; then one question at a time, each with the usual answer offered and only those
+  the pages call for: local or cloud models; positions on the page; tables as CSV or text; figures
+  and stamps described or skipped; which names (people, places, organisations, dates) and a second
+  opinion; duplicates; pages to leave out; one instruction in the user's words. Then the setup as a
+  short table on an approval card, a preview on 5 pages shown in the viewer, corrections in
+  conversation, then the full run. No setup screen.
+- [ ] M10.5 Results as workspace files: `records`, `mentions` and `entities` as records (trees for
+  an entity's mentions), ready for reconciliation with ECHOLOT and the NeoWiki write-back by a
+  mapping; the IIIF manifest and annotations downloadable.
+- [ ] M10.6 Acceptance: the owner annotates a mixed set of pages (typed, handwritten, a table) in
+  the chat alone, from upload to entities reconciled.
+
+Open questions for its authors: authentication and several users; pages by URL or IIIF manifest
+instead of uploads; a call for one image; who runs the GPU host and at what throughput; the default
+models' licences (Chandra, Surya); PAGE XML or ALTO for partners; the local track record opt-in;
+whether their own agent and Ollama setup go once ours takes over.
 
 ## 13. System prompt (outline for `agent/prompts/system.md`)
 

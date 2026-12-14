@@ -1381,3 +1381,20 @@ three questions, the owner answered:
 - **A part named like its one field** (a Person's Name, an Identifier) is that field in a value
   row, and the whole part in a row with `fields`; the mapping's editor lists both.
 
+## 2026-12-14 Provenance at the write-back; image annotation guided in the chat
+
+The owner: M7.8 is accepted, and the next work is a plan for a partner's provenance work and for
+`echolot-annotate` (WP4.4), whose setup moves into the chat as a scenario the agent leads.
+
+- **Provenance is made at the write-back, not on the runner.** The partner's fork builds envelopes
+  in the harness and writes them to NeoWiki with a wiki password on the runner host. That puts a
+  NeoWiki credential where 7.11 forbids it, needs a route out of the runner (M6.1), writes without
+  the user's account or approval, and leaves the envelopes unlinked to the Subjects the write-back
+  edits. The write-back already runs under the user's account, after approval, with the run and the
+  mapping version in hand, so it builds the envelopes there with the partner's library. Scripts
+  may declare how a record was decided (M9.1); a missing declaration never fails a record.
+- **Image annotation is called by the app, not by scripts.** A project there is a stateful job over
+  many pages, so the agent drives it with tools (M10.3), and its gated steps (agree, run all, leave
+  unread) take approval cards. The module's own setup script is the starting point for ours.
+- Both plans wait for the open questions in PLAN 12i and 12j.
+
