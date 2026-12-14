@@ -53,7 +53,7 @@ describe('LeftPane', () => {
     expect(await screen.findByText('people.csv')).toBeInTheDocument()
     expect(screen.getByText('1,234 records')).toBeInTheDocument()
     expect(screen.getByText('10 B')).toBeInTheDocument()
-    expect(screen.getByText(/Drop CSV, TSV, JSON or JSONL/)).toBeInTheDocument()
+    expect(screen.getByText(/Drop data files .* or scans/)).toBeInTheDocument()
     fireEvent.click(screen.getByText('people.csv'))
     expect(usePreview.getState().target).toEqual({ kind: 'file', fileId: 'f1' })
     fireEvent.click(screen.getByText('Task notes'))

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { MappingView } from '@/features/mapping/MappingView'
 import { NeoWikiBanner } from '@/features/preview/NeoWikiBanner'
+import { PageViewer } from '@/features/preview/PageViewer'
 import { RecordBrowser } from '@/features/preview/RecordBrowser'
 import { Pager, RecordsTable } from '@/features/preview/RecordsTable'
 import { TextPreview } from '@/features/preview/TextPreview'
@@ -15,7 +16,7 @@ import { ApiError, api, fileContentUrl, fileDownloadUrl } from '@/lib/api'
 import { formatBytes, formatCount } from '@/lib/format'
 import { PAGE_SIZE, pageStart } from '@/lib/paging'
 import { useFiles, useRecords } from '@/lib/queries'
-import { isRecordsFile, type FileRecord } from '@/lib/types'
+import { isPagesFile, isRecordsFile, type FileRecord } from '@/lib/types'
 import { usePreview } from '@/lib/uiActions'
 
 const PREVIEW_LIMIT = 5 * 1024 * 1024
@@ -65,7 +66,9 @@ export function PreviewHost({ workspaceId }: { workspaceId: string }) {
         <span className="text-muted-foreground">
           {isRecordsFile(file)
             ? `${formatCount(file.meta.record_count ?? 0, 'record')} · ${formatBytes(file.size)}`
-            : formatBytes(file.size)}
+            : isPagesFile(file)
+              ? `${formatCount(file.meta.pages.count, 'page')} · ${formatBytes(file.size)}`
+              : formatBytes(file.size)}
         </span>
         <Button
           variant="ghost"
@@ -81,12 +84,21 @@ export function PreviewHost({ workspaceId }: { workspaceId: string }) {
         </Button>
       </div>
       <div className="min-h-0 flex-1">
-        {isRecordsFile(file) && file.meta.nested ? (
+        {isPagesFile(file) ? (
+          <PageViewer key={file.id} workspaceId={workspaceId} file={file} page={target.page} />
+        ) : isRecordsFile(file) && file.meta.nested ? (
           <RecordBrowser key={file.id} workspaceId={workspaceId} file={file} row={target.row} />
         ) : isRecordsFile(file) ? (
           <FileTable key={file.id} workspaceId={workspaceId} file={file} row={target.row} />
         ) : file.meta.error ? (
-          <Empty title="Not readable as records" body={file.meta.error} />
+          <Empty
+            title={
+              file.mime?.startsWith('image/') || file.mime === 'application/pdf'
+                ? 'Cannot show the pages'
+                : 'Not readable as records'
+            }
+            body={file.meta.error}
+          />
         ) : file.size > PREVIEW_LIMIT ? (
           <Empty
             title="Too large for a whole-file preview"

@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import type { UiAction } from '@/lib/types'
 
 export type PreviewTarget =
-  | { kind: 'file'; fileId: string; row?: number }
+  | { kind: 'file'; fileId: string; row?: number; page?: number }
   | { kind: 'task' }
   | { kind: 'script'; version?: number }
   | { kind: 'run'; runId: string; row?: number }
@@ -43,9 +43,10 @@ const withRow = <T extends PreviewTarget>(target: T, row: number | undefined): T
 export function targetFor(action: UiAction): PreviewTarget | null {
   switch (action.type) {
     case 'open_file':
-      return action.file_id
-        ? withRow({ kind: 'file' as const, fileId: action.file_id }, action.row)
-        : null
+      if (!action.file_id) return null
+      return action.page
+        ? { kind: 'file', fileId: action.file_id, page: action.page }
+        : withRow({ kind: 'file' as const, fileId: action.file_id }, action.row)
     case 'open_task':
       return { kind: 'task' }
     case 'open_script':

@@ -118,6 +118,8 @@ page, such as a Person's names, statements and birth) and in links to records on
   each says which NeoWiki Subject it is; scripts leave it alone. The file tools name values by
   path ("Birth · Location of Birth"); the user sees each record as a tree, and choose_columns
   picks the fields the list of records shows.
+- Scans and PDFs are files of pages, not records: list_files gives their page count, and
+  show_page opens a page for the user. You cannot see a page yourself.
 - The mapping says where a write-back puts values: one row per field of the record, by its path
   (the record's own values, and its parts' fields: a Person's "Name" is its Name part's name).
   A row's value is a template over the run's output columns and the record's fields

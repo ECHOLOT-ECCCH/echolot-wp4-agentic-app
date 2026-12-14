@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from echolot_app import tree
+from echolot_app import pages, tree
 from echolot_app.db import File, FileKind
 from echolot_app.deps import CurrentStorage, DbSession, require_workspace
 from echolot_app.records import RecordsError, RecordsReader, detect_format, normalize
@@ -66,6 +66,9 @@ async def _limited(stream: AsyncIterator[bytes], limit: int) -> AsyncIterator[by
 
 def guess_mime(name: str, declared: str | None = None) -> str:
     lowered = name.lower()
+    page = pages.page_mime(name)
+    if page is not None:
+        return page
     for extension, mime in _MIME_BY_EXTENSION.items():
         if lowered.endswith(extension):
             return mime
@@ -118,7 +121,15 @@ async def store_upload(
 
     meta: dict[str, object] = {}
     fmt = detect_format(filename)
-    if fmt is not None:
+    page_kind = pages.page_kind(filename)
+    if page_kind is not None:
+        try:
+            meta = await anyio.to_thread.run_sync(
+                pages.read_pages, storage.local_path(key), page_kind
+            )
+        except pages.PagesError as exc:
+            meta = {"error": str(exc)}
+    elif fmt is not None:
         try:
             found = await anyio.to_thread.run_sync(normalize, storage.local_path(key), fmt)
             meta = found.as_dict()
@@ -253,6 +264,47 @@ async def file_content(
     if media_type.startswith("text/") or media_type.endswith(("json", "ndjson", "xml")):
         media_type = f"{media_type}; charset=utf-8"
     return Response(data, media_type=media_type, headers={"X-File-Size": str(record.size)})
+
+
+@router.get("/{file_id}/pages/{page}")
+async def file_page(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    page: int,
+    db: DbSession,
+    storage: CurrentStorage,
+    width: int = Query(default=1600, ge=pages.MIN_WIDTH, le=pages.MAX_WIDTH),
+) -> Response:
+    """Page ``page`` (from 1) of a scan or PDF as a PNG (docs/PLAN.md M10.2), made once per
+    width and kept next to the file."""
+    record = await get_file_or_404(db, workspace_id, file_id)
+    info = record.meta.get("pages")
+    if not isinstance(info, dict) or "count" not in info:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{record.name} holds no pages")
+    if not 1 <= page <= int(info["count"]):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"There is no page {page}")
+    # widths in steps of 100, so a viewer resized by a pixel does not make a new image
+    width = max(pages.MIN_WIDTH, min(pages.MAX_WIDTH, -(-width // 100) * 100))
+    cached = storage.local_path(f"{file_dir(record)}/pages/{page}-{width}.png")
+    if not cached.exists():
+        try:
+            data = await anyio.to_thread.run_sync(
+                pages.render_page,
+                storage.local_path(record.rel_path),
+                str(info["kind"]),
+                page,
+                width,
+            )
+        except pages.PagesError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        partial = cached.with_suffix(".part")
+        partial.write_bytes(data)
+        partial.replace(cached)
+    headers = {"Cache-Control": "private, max-age=3600"}
+    if record.sha256:
+        headers["ETag"] = f'"{record.sha256}-{page}-{width}"'
+    return Response(cached.read_bytes(), media_type="image/png", headers=headers)
 
 
 @router.get("/{file_id}/records", response_model=RecordsPage)

@@ -382,8 +382,8 @@ retries = 3
 
 `ToolResult(summary, data, artifacts, ui_actions, cost)` and `to_tool_return` are kept as they
 are. `UiAction.type` becomes one of `open_file`, `open_task`, `open_script`, `open_run`,
-`open_mapping` (M7.11), with fields `file_id`, `script_version`, `run_id`, `row` and
-`mapping_version`. The ui-actions reach the browser, not the model.
+`open_mapping` (M7.11), with fields `file_id`, `script_version`, `run_id`, `row`,
+`mapping_version` and `page` (M10.2: `open_file` on a scan or PDF, the page from 1). The ui-actions reach the browser, not the model.
 
 ### 7.9 Agent tools
 
@@ -394,6 +394,7 @@ are. `UiAction.type` becomes one of `open_file`, `open_task`, `open_script`, `op
 | `sample_records(file_id, n≤20, strategy=first\|random\|spread, offset=0)` | |
 | `search_records(file_id, query, column=None, limit≤20)` | case-insensitive substring |
 | `distinct_values(file_id, column, limit≤50)` | value and count |
+| `show_page(file_id, page=1)` | opens a page of a scan or PDF in the middle pane (M10.2); `list_files` gives a file's `pages` |
 | `choose_columns(file_id, columns)` | the fields the list of a file of nested records shows after the label (M7.10; nested files are profiled, searched and counted by path) |
 | `mapping_read(version=None)`, `mapping_write(schema, rows, note)` | the workspace's mapping, where a write-back puts values in NeoWiki (M7.11); rows checked against the Schema; opens the mapping |
 | `neowiki_preview_write_back(run_id, mapping_version=None)` | what a write-back by the mapping would do, as of the import |
@@ -1173,9 +1174,15 @@ options the agent guides the user through the setup as a scenario.
   reached only by the app, with no route out unless cloud models are allowed. Its API is called by
   the app (not by scripts: a project is a stateful job, not a call per record). Agreed with its
   authors: authentication, jobs that survive a restart, one project per workspace.
-- [ ] M10.2 Pages in the workbench: uploads accept images and PDFs (as a folder of pages), and the
+- [x] M10.2 Pages in the workbench: uploads accept images and PDFs (as a folder of pages), and the
   middle pane gets a page viewer with the annotations drawn over the page (IIIF and Web
   Annotations, no viewer loaded from a CDN). A `UiAction` opens a page.
+  (Done 2026-12-14: images (JPEG, PNG, TIFF with several pages, WebP, BMP) and PDFs are read on upload
+  for their pages and sizes (`meta.pages`; PDF pages at 200 dpi, as `echolot-annotate` renders
+  them); `GET …/files/{id}/pages/{n}?width=` serves a page as a PNG, made once per width; the
+  viewer fits the page to the pane, pages and zooms, and draws regions given in the page's pixels;
+  `show_page` and `UiAction.page`. Pillow and pypdfium2 added (owner, 2026-12-14). The regions
+  come from the annotations in M10.3.)
 - [ ] M10.3 The agent's annotation tools, mirroring the module's: `annotation_survey` (what the
   pages hold), `annotation_propose` (a setup from the answers), `annotation_agree` (approval-gated),
   `annotation_preview` (5 pages), `annotation_needs_attention`, `annotation_retry` /

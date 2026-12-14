@@ -68,13 +68,13 @@ export function UploadDropzone({
         }`}
       >
         <UploadIcon className="size-3.5" />
-        Drop CSV, TSV, JSON or JSONL files here, or click
+        Drop data files (CSV, TSV, JSON) or scans (images, PDF) here, or click
       </button>
       <input
         ref={inputRef}
         type="file"
         multiple
-        accept=".csv,.tsv,.tab,.json,.jsonl,.ndjson,.txt,.md,text/csv,application/json"
+        accept=".csv,.tsv,.tab,.json,.jsonl,.ndjson,.txt,.md,.jpg,.jpeg,.png,.tif,.tiff,.webp,.bmp,.pdf,text/csv,application/json,image/*,application/pdf"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) start(e.target.files)

@@ -25,9 +25,18 @@ export interface FileMeta {
   nested?: boolean
   paths?: string[]
   list_columns?: string[]
+  /** A scan or PDF (docs/PLAN.md M10.2): its pages and their sizes in pixels, which the
+   *  annotations drawn over a page use. */
+  pages?: PagesMeta
   /** Set on a file imported from NeoWiki (docs/PLAN.md M7.4). */
   neowiki?: NeoWikiOrigin
   [key: string]: unknown
+}
+
+export interface PagesMeta {
+  kind: 'image' | 'pdf'
+  count: number
+  sizes: [number, number][]
 }
 
 export interface FileRecord {
@@ -76,6 +85,8 @@ export interface UiAction {
   run_id?: string
   row?: number
   mapping_version?: number
+  /** open_file on a scan or PDF: the page to show, from 1 (docs/PLAN.md M10.2). */
+  page?: number
 }
 
 export interface ToolResultPayload {
@@ -83,6 +94,10 @@ export interface ToolResultPayload {
   data?: Record<string, unknown>
   artifacts?: { file_id: string; name: string; kind: string }[]
   cost?: Record<string, unknown>
+}
+
+export function isPagesFile(file: FileRecord): file is FileRecord & { meta: { pages: PagesMeta } } {
+  return typeof file.meta.pages?.count === 'number'
 }
 
 export function isRecordsFile(file: FileRecord): boolean {

@@ -1,5 +1,6 @@
 export const TOOL_LABELS: Record<string, string> = {
   list_files: 'Listing the files',
+  show_page: 'Showing a page',
   profile_file: 'Profiling a file',
   sample_records: 'Reading sample records',
   search_records: 'Searching records',

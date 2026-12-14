@@ -146,6 +146,11 @@ async def list_files(ctx: RunContext[AgentDeps]) -> ToolReturn:
             "size_bytes": f.size,
             "format": f.meta.get("format"),
         }
+        page_info = f.meta.get("pages")
+        if isinstance(page_info, dict):
+            # scans and PDFs (docs/PLAN.md M10.2): pages the user can see, not records
+            item["pages"] = page_info.get("count")
+            item["page_kind"] = page_info.get("kind")
         if f.meta.get("format"):
             columns = list(f.meta.get("columns") or [])
             item["record_count"] = f.meta.get("record_count")
@@ -435,5 +440,38 @@ async def choose_columns(
             summary=f"The list of {found.name} shows {shown}",
             data={"file": found.name, "list_columns": chosen},
             ui_actions=[_open(found)],
+        )
+    )
+
+
+@files_toolset.tool
+async def show_page(ctx: RunContext[AgentDeps], file_id: str, page: int = 1) -> ToolReturn:
+    """Open a page of a scan or PDF in the user's middle pane (docs/PLAN.md M10.2). You cannot
+    see the page yourself; say what the user should look at.
+
+    Args:
+        file_id: The file id from list_files (a file with "pages").
+        page: The page to show, from 1.
+    """
+    try:
+        fid = uuid.UUID(file_id.strip())
+    except ValueError:
+        return error_result(f"{file_id!r} is not a file id; use list_files")
+    async with ctx.deps.session() as db:
+        record = await db.get(File, fid)
+    if record is None or record.workspace_id != ctx.deps.workspace.id:
+        return error_result(f"no file {file_id} in this workspace; use list_files")
+    info = record.meta.get("pages")
+    if not isinstance(info, dict):
+        reason = record.meta.get("error") or "it is not an image or a PDF"
+        return error_result(f"{record.name} has no pages: {reason}")
+    count = int(info.get("count") or 0)
+    if not 1 <= page <= count:
+        return error_result(f"{record.name} has pages 1 to {count}")
+    return to_tool_return(
+        ToolResult(
+            summary=f"Showing page {page} of {count} of {record.name}",
+            data={"file": record.name, "page": page, "pages": count},
+            ui_actions=[UiAction(type="open_file", file_id=str(record.id), page=page)],
         )
     )

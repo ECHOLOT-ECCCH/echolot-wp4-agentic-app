@@ -27,6 +27,7 @@ class UiAction(BaseModel):
     run_id: str | None = None
     row: int | None = None  # 0-based record row in the file or run
     mapping_version: int | None = None  # open_mapping (docs/PLAN.md M7.11)
+    page: int | None = None  # open_file on a scan or PDF: its page, from 1 (M10.2)
 
 
 class ArtifactRef(BaseModel):

@@ -134,6 +134,15 @@ export function fileDownloadUrl(workspaceId: string, fileId: string, inline = fa
   return `/api/workspaces/${workspaceId}/files/${fileId}/download${inline ? '?inline=true' : ''}`
 }
 
+export function filePageUrl(
+  workspaceId: string,
+  fileId: string,
+  page: number,
+  width: number,
+): string {
+  return `/api/workspaces/${workspaceId}/files/${fileId}/pages/${page}?width=${width}`
+}
+
 export function fileContentUrl(workspaceId: string, fileId: string): string {
   return `/api/workspaces/${workspaceId}/files/${fileId}/content`
 }
