@@ -99,6 +99,29 @@ async def test_records_files_have_no_pages(client: httpx.AsyncClient) -> None:
     assert page.status_code == 409
 
 
+def test_pdf_pages_render_from_many_threads_at_once(tmp_path) -> None:
+    # pdfium is not thread-safe: a run's reads and the viewer render pages in threads together,
+    # which crashed the server before every pdfium call took a lock
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "pages.pdf"
+    path.write_bytes(_pdf([(595, 842)] * 4))
+    cache = tmp_path / "cache"
+
+    def render(n: int) -> tuple[int, int]:
+        page = n % 4 + 1
+        if n % 2:
+            return n, _png_size(pages.cached_page(path, cache, "pdf", page, 800))[0]
+        pages.read_pages(path, "pdf")
+        return 600 + n, _png_size(pages.render_page(path, "pdf", page, 600 + n))[0]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        widths = list(pool.map(render, range(64)))
+    # a PDF page renders to the width asked for, give or take a pixel of rounding
+    assert all(abs(got - (800 if asked < 600 else asked)) <= 1 for asked, got in widths)
+    assert sorted(p.name for p in cache.iterdir()) == ["2-800.png", "4-800.png"]
+
+
 def test_a_huge_image_is_refused_before_it_is_decoded(tmp_path, monkeypatch) -> None:
     path = tmp_path / "huge.png"
     path.write_bytes(_image("PNG", (100, 100)))

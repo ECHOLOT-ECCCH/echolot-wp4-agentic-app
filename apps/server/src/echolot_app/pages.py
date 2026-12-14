@@ -12,6 +12,8 @@ annotations drawn over a page use these coordinates.
 from __future__ import annotations
 
 import io
+import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,9 @@ MIN_WIDTH = 64
 # a page larger than this many pixels is refused rather than decoded (a decompression bomb)
 MAX_PIXELS = 250_000_000
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+# pdfium is not thread-safe: pages are rendered in worker threads (the viewer and a run's reads at
+# once), and two threads in pdfium together crash the process. Every pdfium call holds this lock.
+_PDFIUM = threading.Lock()
 
 
 class PagesError(Exception):
@@ -62,16 +67,17 @@ def read_pages(path: Path, kind: str) -> dict[str, Any]:
     sizes: list[list[int]] = []
     try:
         if kind == "pdf":
-            pdf = pdfium.PdfDocument(path)
-            try:
-                count = len(pdf)
-                if count > MAX_PAGES:
-                    raise PagesError(f"the PDF has {count} pages, more than {MAX_PAGES}")
-                for index in range(count):
-                    width, height = pdf.get_page_size(index)
-                    sizes.append([_px(width), _px(height)])
-            finally:
-                pdf.close()
+            with _PDFIUM:
+                pdf = pdfium.PdfDocument(path)
+                try:
+                    count = len(pdf)
+                    if count > MAX_PAGES:
+                        raise PagesError(f"the PDF has {count} pages, more than {MAX_PAGES}")
+                    for index in range(count):
+                        width, height = pdf.get_page_size(index)
+                        sizes.append([_px(width), _px(height)])
+                finally:
+                    pdf.close()
         else:
             with Image.open(path) as image:
                 for index, frame in enumerate(ImageSequence.Iterator(image)):
@@ -93,16 +99,18 @@ def render_page(path: Path, kind: str, page: int, width: int) -> bytes:
     """Page ``page`` (from 1) as a PNG ``width`` pixels wide, never wider than the page itself."""
     width = max(MIN_WIDTH, min(width, MAX_WIDTH))
     if kind == "pdf":
-        pdf = pdfium.PdfDocument(path)
-        try:
-            if not 1 <= page <= len(pdf):
-                raise PagesError(f"there is no page {page}")
-            pdf_page = pdf[page - 1]
-            points = pdf_page.get_width()
-            scale = min(width, _px(points)) / points
-            image = pdf_page.render(scale=scale).to_pil()
-        finally:
-            pdf.close()
+        with _PDFIUM:
+            pdf = pdfium.PdfDocument(path)
+            try:
+                if not 1 <= page <= len(pdf):
+                    raise PagesError(f"there is no page {page}")
+                pdf_page = pdf[page - 1]
+                points = pdf_page.get_width()
+                scale = min(width, _px(points)) / points
+                image = pdf_page.render(scale=scale).to_pil()
+                pdf_page.close()
+            finally:
+                pdf.close()
     else:
         if page < 1:
             raise PagesError(f"there is no page {page}")
@@ -135,7 +143,8 @@ def cached_page(source: Path, cache_dir: Path, kind: str, page: int, width: int)
         return cached.read_bytes()
     data = render_page(source, kind, page, width)
     cached.parent.mkdir(parents=True, exist_ok=True)
-    partial = cached.with_suffix(".part")
+    # a name of its own per thread: two readers of the same page may make it at once
+    partial = cached.with_name(f"{cached.name}.{os.getpid()}.{threading.get_ident()}.part")
     partial.write_bytes(data)
     partial.replace(cached)
     return data
