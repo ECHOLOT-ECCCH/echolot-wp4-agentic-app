@@ -9,6 +9,7 @@ import {
 import { api } from '@/lib/api'
 import { isTerminal } from '@/lib/types'
 import type {
+  AnnotationState,
   Conversation,
   FileRecord,
   ModelChoice,
@@ -21,6 +22,7 @@ import type {
   NeoWikiSchemaShape,
   NeoWikiStatus,
   NeoWikiWriteback,
+  PageAnnotations,
   ProbeResult,
   RegisterForm,
   RegistrationInfo,
@@ -62,6 +64,10 @@ export const keys = {
   conversations: (workspaceId: string) => ['workspaces', workspaceId, 'conversations'] as const,
   messages: (workspaceId: string, conversationId: string) =>
     ['workspaces', workspaceId, 'conversations', conversationId, 'messages'] as const,
+  pageAnnotations: (workspaceId: string, fileId: string, page: number, revision: number) =>
+    ['workspaces', workspaceId, 'files', fileId, 'pages', page, 'annotations', revision] as const,
+  annotation: (workspaceId: string, version: number | null) =>
+    ['workspaces', workspaceId, 'annotation', version] as const,
   neowiki: ['neowiki'] as const,
   neowikiSchemas: ['neowiki', 'schemas'] as const,
   neowikiWrites: (workspaceId: string, runId: string) =>
@@ -732,5 +738,33 @@ export function useNeoWikiWrite(workspaceId: string, runId: string, writeId: str
     },
     enabled: Boolean(writeId),
     refetchInterval: (query) => (query.state.data?.status === 'running' ? WRITE_REFRESH_MS : false),
+  })
+}
+
+/** What was read on a page (docs/PLAN.md M10.3). ``revision`` is the preview's: every page the
+ *  agent opens is fetched again, so a preview that just ended is drawn. */
+export function usePageAnnotations(
+  workspaceId: string,
+  fileId: string,
+  page: number,
+  revision: number,
+) {
+  return useQuery({
+    queryKey: keys.pageAnnotations(workspaceId, fileId, page, revision),
+    queryFn: () =>
+      api<PageAnnotations>(`${base(workspaceId)}/files/${fileId}/pages/${page}/annotations`),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** A version of the setup and the pages per outcome with it, for the approval cards. */
+export function useAnnotationState(workspaceId: string, version: number | null) {
+  return useQuery({
+    queryKey: keys.annotation(workspaceId, version),
+    queryFn: () =>
+      api<AnnotationState>(
+        `${base(workspaceId)}/annotation${version ? `?version=${version}` : ''}`,
+      ),
+    retry: false,
   })
 }

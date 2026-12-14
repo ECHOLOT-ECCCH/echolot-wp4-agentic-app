@@ -11,8 +11,10 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from echolot_app.agent.deps import AgentDeps
+from echolot_app.agent.tools.annotation import annotation_toolset
 from echolot_app.agent.tools.dev import dev_toolset
 from echolot_app.agent.tools.files import files_toolset
 from echolot_app.agent.tools.neowiki import neowiki_toolset
@@ -20,7 +22,9 @@ from echolot_app.agent.tools.runs import runs_toolset
 from echolot_app.agent.tools.scripts import scripts_toolset
 from echolot_app.agent.tools.services import services_toolset
 from echolot_app.agent.tools.task import task_toolset
-from echolot_app.db import File, FileKind, NeoWikiAccount, Workspace
+from echolot_app.annotation.jobs import key_of
+from echolot_app.annotation.setup import Setup, latest_setup
+from echolot_app.db import AnnotationPage, File, FileKind, NeoWikiAccount, Workspace
 from echolot_app.neowiki.mapping import get_mapping
 from echolot_app.neowiki.shape import follow_text
 from echolot_app.runs.poller import duration
@@ -59,6 +63,7 @@ async def workspace_block(deps: AgentDeps) -> str:
             if workspace and deps.settings.neowiki_url
             else None
         )
+        reading = await reading_line(db, deps)
         files = (
             (
                 await db.execute(
@@ -76,6 +81,10 @@ async def workspace_block(deps: AgentDeps) -> str:
         for f in files:
             count = f.meta.get("record_count")
             detail = f"{count:,} records" if isinstance(count, int) else "no records"
+            if isinstance(f.meta.get("pages"), dict):
+                detail = f"{f.meta['pages']['count']} pages, a scan or PDF"
+            elif f.meta.get("error"):
+                detail = f"could not be read: {f.meta['error']}"
             origin = f.meta.get("neowiki")
             if origin:
                 detail += f", from NeoWiki's Schema {origin.get('schema')}"
@@ -88,6 +97,8 @@ async def workspace_block(deps: AgentDeps) -> str:
                 )
     else:
         lines.append("- No input files yet.")
+    if reading:
+        lines.append(f"- Reading pages: {reading}")
     if deps.settings.neowiki_url:
         if mapping is None:
             lines.append("- NeoWiki mapping (where a write-back puts values): none yet")
@@ -129,6 +140,29 @@ async def workspace_block(deps: AgentDeps) -> str:
     return "\n".join(lines)
 
 
+async def reading_line(db: AsyncSession, deps: AgentDeps) -> str:
+    """Where reading the scans and PDFs stands (docs/PLAN.md M10.3), or '' without a setup."""
+    row = await latest_setup(db, deps.workspace.id)
+    if row is None:
+        return ""
+    setup = Setup.model_validate(row.setup)
+    key = key_of("all", setup, deps.settings.annotation_model)
+    statuses = list(
+        (
+            await db.execute(
+                select(AnnotationPage.status).where(
+                    AnnotationPage.workspace_id == deps.workspace.id, AnnotationPage.key == key
+                )
+            )
+        ).scalars()
+    )
+    counts = ", ".join(
+        f"{statuses.count(s)} {s}" for s in ("read", "skipped", "left", "failed") if s in statuses
+    )
+    agreed = "agreed" if row.agreed_at else "a draft"
+    return f"setup version {row.version}, {agreed}; {counts or 'no page read with it yet'}"
+
+
 def run_limits(stall_s: float, max_s: float) -> str:
     """The poller's limits (docs/PLAN.md M6.3) in words, or '' when there are none."""
     parts = []
@@ -157,6 +191,7 @@ def toolsets_for(*, dev_tools: bool = False) -> list[AbstractToolset[AgentDeps]]
         runs_toolset.filtered(_not_gated_for_canned_model),
         # the canned test model would call them with made-up arguments on every turn
         neowiki_toolset.filtered(lambda ctx, _tool: not isinstance(ctx.model, TestModel)),
+        annotation_toolset.filtered(lambda ctx, _tool: not isinstance(ctx.model, TestModel)),
     ]
     if dev_tools:
         toolsets.append(dev_toolset)

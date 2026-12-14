@@ -47,7 +47,9 @@ chat, persistence and approval code being lifted, and are worth reading before t
   waits for the owner's own Wikifier and HiTZ keys.
 - M7, the NeoWiki round trip, is done (M7.8 accepted by the owner 2026-12-14; on `main` as
   `967c6de`). Next: provenance (M9, section 12i) and image annotation (M10, section 12j), both
-  planned 2026-12-14 and waiting for the owner's answers to their open questions.
+  planned 2026-12-14. M10 is on the branch `feat/annotation`: M10.2 (pages) and M10.3 (reading
+  pages with a vision model on OpenRouter, the agent's tools, the scenario's first version) are
+  done; M9 waits for the owner's answers to its open questions.
   M3.4, the owner's acceptance, still needs a real ehkultura export and a model key.
   M1.7 and the acceptance of M3.1 are waiting for the same key (none is configured here).
 - M2.3 done on this machine: app + Prefect 3.8.8 + `serve` + the real ECHOLOT API; a 10-record
@@ -408,6 +410,14 @@ are. `UiAction.type` becomes one of `open_file`, `open_task`, `open_script`, `op
 | `run_results(run_id, n≤20, status=None, offset=0)` | input record and output side by side |
 | `retry_failed(run_id)` | **approval**; a new run over the failed rows, with the latest script |
 | `cancel_run(run_id)` | |
+| `annotation_status` | the files of pages, the setup's latest version, pages per outcome with it, the last run, the models offered (M10.3) |
+| `annotation_survey(file_ids=None, model=None)` | **approval**; three pages, spread over the files, to a vision model on OpenRouter: what they hold |
+| `annotation_setup(setup, note)` | saves a version of the setup, a draft |
+| `annotation_agree(version, purpose)` | **approval**; the card shows the setup as a table; agreeing covers the five-page preview |
+| `annotation_preview(pages=None)` | five pages read with the agreed setup; opens the first, regions drawn |
+| `annotation_run(purpose)` | **approval**; every page not yet read with the agreed setup, in the background |
+| `annotation_retry(pages=None)` | **approval**; failed pages (or those named) read again |
+| `annotation_run_status(run_id)`, `annotation_needs_attention`, `annotation_page(file_id, page)`, `annotation_leave(pages)` | progress; pages to look at; what was read on a page (opens it); pages left out at the user's word |
 | `demo_requires_approval` | dev toolset, only with the test model |
 
 ### 7.10 Caps and privacy
@@ -421,6 +431,9 @@ are. `UiAction.type` becomes one of `open_file`, `open_task`, `open_script`, `op
   (7.11). No model key is logged, returned to the browser, or put in the model's context. Service
   keys exist only on the runner host.
 - Data does leave for the services named on the approval card; that is the point of a run.
+- Page images leave for OpenRouter when pages are read (M10.3), with the user's own key and only
+  after a card (the survey, the agreed setup, a full run, a retry). The agent never sees a page,
+  only what the reading model wrote down, in answers within the usual cap.
 
 ### 7.11 Accounts, model keys and service keys (2026-11-09; service keys 2026-11-27)
 
@@ -1168,9 +1181,14 @@ HTTP API (asynchronous jobs), a setup screen of four steps with buttons, and a c
 setup script (`annotation-setup.md`) that already asks one question at a time.
 
 The owner (2026-12-14): annotation moves into the workbench's chat, and instead of buttons and
-options the agent guides the user through the setup as a scenario.
+options the agent guides the user through the setup as a scenario. Then (2026-12-14): no models
+downloaded to run locally; use OpenRouter. With cloud models alone `echolot-annotate` reads each
+page whole, without positions or names (its layout, classifier and name models run locally), so
+the workbench reads pages itself with a vision model on OpenRouter, with the user's own key, and
+keeps the module's shapes (regions with boxes, text, tables, descriptions, names) so that the
+module can take over the reading later (M10.1; DECISIONS 2026-12-14, second entry).
 
-- [ ] M10.1 The service: `echolot-annotate` runs beside ECHOLOT on the internal network `runs`,
+- [ ] M10.1 (later; for now pages are read by OpenRouter, M10.3) The service: `echolot-annotate` runs beside ECHOLOT on the internal network `runs`,
   reached only by the app, with no route out unless cloud models are allowed. Its API is called by
   the app (not by scripts: a project is a stateful job, not a call per record). Agreed with its
   authors: authentication, jobs that survive a restart, one project per workspace.
@@ -1183,11 +1201,30 @@ options the agent guides the user through the setup as a scenario.
   viewer fits the page to the pane, pages and zooms, and draws regions given in the page's pixels;
   `show_page` and `UiAction.page`. Pillow and pypdfium2 added (owner, 2026-12-14). The regions
   come from the annotations in M10.3.)
-- [ ] M10.3 The agent's annotation tools, mirroring the module's: `annotation_survey` (what the
+- [x] M10.3 The agent's annotation tools, mirroring the module's: `annotation_survey` (what the
   pages hold), `annotation_propose` (a setup from the answers), `annotation_agree` (approval-gated),
   `annotation_preview` (5 pages), `annotation_needs_attention`, `annotation_retry` /
   `annotation_leave` (gated), `annotation_run` (gated), `annotation_entities`. Contracts 7.8 and
   7.9 amended.
+  (Done 2026-12-14, with OpenRouter in place of the module: `annotation/` reads a page as a PNG
+  (1600 px wide) with a vision model on OpenRouter (`ECHO_ANNOTATION_MODEL`, default
+  `google/gemini-3.7-flash`; the setup can name another), with the user's OpenRouter key from
+  Settings → Keys or the server's when `ECHO_MODEL_PROVIDER` is openrouter. The answer has a fixed
+  shape: regions in reading order (kind, box as `[ymin, xmin, ymax, xmax]` on 0-1000 turned into
+  page pixels, typed or handwritten, text, a table's rows, a figure's description) and names
+  (person, place, organization, date; as written and normalised, in their region). The setup is
+  kept in versions (`annotation_setups`; agreed or a draft); runs (`annotation_runs`: survey,
+  preview, all, retry) read in the background, a few pages at a time; each page's answer is kept
+  under the key of its question (`annotation_pages`), so a page is not sent twice for the same
+  question and a stopped run is finished by starting it again; identical pages are skipped; a
+  refused key or no credit ends the run. Tools: `annotation_status`, `annotation_survey`
+  (gated), `annotation_setup` (the propose step: the agent saves a draft), `annotation_agree`
+  (gated; covers the preview), `annotation_preview`, `annotation_run` (gated),
+  `annotation_retry` (gated), `annotation_run_status`, `annotation_needs_attention`,
+  `annotation_page`, `annotation_leave` (not gated: it sends nothing and is undone by a retry).
+  The viewer draws a page's regions and shows the text read (`GET …/pages/{n}/annotations`); the
+  cards show the setup as a table and the pages a run reads (`GET …/annotation`). The system
+  prompt has the scenario's first version. `annotation_entities` moves to M10.5.)
 - [ ] M10.4 The scenario, in the system prompt and a guide: after an upload the agent surveys and
   says what it sees; then one question at a time, each with the usual answer offered and only those
   the pages call for: local or cloud models; positions on the page; tables as CSV or text; figures

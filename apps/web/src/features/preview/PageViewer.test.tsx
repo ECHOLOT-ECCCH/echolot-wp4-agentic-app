@@ -74,4 +74,45 @@ describe('the page viewer', () => {
     expect(await screen.findByText('Page 3 of 3')).toBeInTheDocument()
     expect(screen.getByText(/3 pages/)).toBeInTheDocument()
   })
+
+  it('draws what was read on the page and shows its text', async () => {
+    mockApi([
+      {
+        path: '/api/workspaces/w1/files/p1/pages/1/annotations',
+        body: {
+          status: 'read',
+          model: 'google/gemini-3.7-flash',
+          current: true,
+          regions: [
+            {
+              kind: 'text',
+              writing: 'handwritten',
+              box: { x: 10, y: 20, w: 300, h: 40 },
+              text: 'Juan de Goya',
+            },
+            {
+              kind: 'table',
+              writing: 'typed',
+              rows: [
+                ['Name', 'Year'],
+                ['Goya', '1746'],
+              ],
+            },
+          ],
+          names: [{ kind: 'person', text: 'Juan de Goya', normal: 'Juan de Goya', region: 0 }],
+        },
+      },
+    ])
+    renderWithProviders(<PageViewer workspaceId="w1" file={scan} />)
+    expect(await screen.findByText('Read: 2 regions, 1 names')).toBeInTheDocument()
+    const rect = screen.getByTestId('page-regions').querySelector('rect')
+    expect(rect).toHaveAttribute('width', '300')
+    expect(rect).toHaveAttribute('stroke', '#9333ea') // handwritten
+    fireEvent.click(screen.getByRole('button', { name: 'Show the text read' }))
+    const text = screen.getByTestId('page-text')
+    expect(text).toHaveTextContent('Juan de Goya')
+    expect(text).toHaveTextContent('1746')
+    fireEvent.click(screen.getByRole('button', { name: 'Show the regions' }))
+    expect(screen.queryByTestId('page-regions')).not.toBeInTheDocument()
+  })
 })

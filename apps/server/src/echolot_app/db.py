@@ -327,6 +327,66 @@ class NeoWikiWriteback(IdMixin, CreatedAtMixin, Base):
     finished_at: Mapped[datetime | None] = mapped_column()
 
 
+class AnnotationSetup(IdMixin, CreatedAtMixin, Base):
+    """How a workspace's pages are read (docs/PLAN.md M10.3): one version of the setup
+    (``annotation.setup.Setup``). A version the user approved has ``agreed_at``; only an agreed
+    setup is used for a full run."""
+
+    __tablename__ = "annotation_setups"
+    __table_args__ = (UniqueConstraint("workspace_id", "version"),)
+
+    workspace_id: Mapped[uuid.UUID] = _fk("workspaces.id")
+    version: Mapped[int] = mapped_column(Integer)
+    setup: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    note: Mapped[str | None] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(16))
+    agreed_at: Mapped[datetime | None] = mapped_column()
+
+
+class AnnotationRun(IdMixin, CreatedAtMixin, Base):
+    """Pages read with a version of the setup (docs/PLAN.md M10.3), in the background, with the
+    model key of the user who started it. ``pages`` lists ``[file_id, page]``; ``counts`` holds
+    the pages per outcome."""
+
+    __tablename__ = "annotation_runs"
+
+    workspace_id: Mapped[uuid.UUID] = _fk("workspaces.id")
+    user_id: Mapped[uuid.UUID | None] = _fk("users.id", nullable=True, ondelete="SET NULL")
+    setup_version: Mapped[int] = mapped_column(Integer)
+    scope: Mapped[str] = mapped_column(String(16))  # survey | preview | all | retry
+    pages: Mapped[list[Any]] = mapped_column(default=list)
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running | done | failed
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    done: Mapped[int] = mapped_column(Integer, default=0)
+    counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    usage: Mapped[dict[str, Any]] = mapped_column(default=dict)  # tokens in and out
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column()
+
+
+class AnnotationPage(IdMixin, TimestampMixin, Base):
+    """What a model made of one page (docs/PLAN.md M10.3). ``key`` names the question: the
+    model and every part of the setup that changes what is asked, so a page is read again only
+    when the question changes. ``status``: read, failed, skipped (left out by the user's wish or
+    as a duplicate), left (the user chose to leave it), surveyed."""
+
+    __tablename__ = "annotation_pages"
+    __table_args__ = (UniqueConstraint("file_id", "page", "key"),)
+
+    workspace_id: Mapped[uuid.UUID] = _fk("workspaces.id")
+    file_id: Mapped[uuid.UUID] = _fk("files.id")
+    page: Mapped[int] = mapped_column(Integer)
+    key: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(Text)
+    reading: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    image_sha256: Mapped[str | None] = mapped_column(String(64))
+    seconds: Mapped[float | None] = mapped_column()
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
+
+
 class ServiceCall(IdMixin, CreatedAtMixin, Base):
     """One request the agent sent to a service through the runner (service_call, docs/PLAN.md
     7.9): a one-record run of a fixed script, kept apart from the workspace's runs and files."""

@@ -8,6 +8,12 @@ import { useState } from 'react'
 
 import { ToolFallback } from '@/components/assistant-ui/elements/tool-fallback.aui'
 import {
+  AnnotationAgreeArgs,
+  AnnotationRetryArgs,
+  AnnotationRunArgs,
+  AnnotationSurveyArgs,
+} from '@/features/chat/annotationCards'
+import {
   NeoWikiWriteBackArgs,
   RunBody,
   ServiceCallArgs,
@@ -39,6 +45,10 @@ const TOOL_ARGS: Record<
   submit_run: SubmitRunArgs,
   service_call: ServiceCallArgs,
   neowiki_write_back: NeoWikiWriteBackArgs,
+  annotation_survey: AnnotationSurveyArgs,
+  annotation_agree: AnnotationAgreeArgs,
+  annotation_run: AnnotationRunArgs,
+  annotation_retry: AnnotationRetryArgs,
 }
 
 /** Whether a call waits for the user's Allow or Deny: the decision, once made, ends it even

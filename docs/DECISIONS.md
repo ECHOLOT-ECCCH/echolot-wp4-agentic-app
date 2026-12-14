@@ -1398,3 +1398,26 @@ The owner: M7.8 is accepted, and the next work is a plan for a partner's provena
   unread) take approval cards. The module's own setup script is the starting point for ours.
 - Both plans wait for the open questions in PLAN 12i and 12j.
 
+## 2026-12-14 Pages read with a vision model on OpenRouter, not with local models
+
+The owner, on starting M10.3: no models downloaded to run here; use OpenRouter instead.
+
+- **`echolot-annotate` with cloud models alone reads each page whole.** Its layout model, page
+  classifier and name recognition (GLiNER) run in its own process, on torch; only the reading
+  and description models can sit behind an OpenAI-compatible endpoint. Pointed at OpenRouter
+  only, it gives a page's text, without regions, positions or names.
+- **So the workbench reads pages itself, for now.** One call per page to a vision model on
+  OpenRouter returns the regions in reading order with their boxes (on a 0-1000 scale, which
+  Gemini and Qwen give reliably), how each is written, its text, a table's rows, a figure's
+  description, and the names in it. The shapes follow the module's, so that M10.1 can put the
+  module behind the same tools later. The default model is `google/gemini-3.7-flash`
+  (`ECHO_ANNOTATION_MODEL`); the setup can name any vision model on OpenRouter.
+- **The user's own key, and a card before pages leave.** The key is the user's OpenRouter key from
+  Settings → Keys (or the server's, when the server's model is on OpenRouter); page images go to
+  OpenRouter, so the survey, agreeing the setup (which covers the five-page preview), the full
+  run and a retry are approval-gated. Leaving a page out is not: it sends nothing and a retry
+  undoes it.
+- **A page is asked once per question.** Each answer is kept under a key of the model and every
+  setting that changes what is asked; a changed setup reads only what it changes, a run that
+  stopped is finished by starting it again, and identical pages are skipped as duplicates.
+

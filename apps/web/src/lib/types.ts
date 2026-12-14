@@ -39,6 +39,43 @@ export interface PagesMeta {
   sizes: [number, number][]
 }
 
+/** A region of a page as the reading model gave it (docs/PLAN.md M10.3); box in page pixels. */
+export interface ReadRegion {
+  kind: string
+  writing: 'typed' | 'handwritten' | 'none'
+  box?: { x: number; y: number; w: number; h: number }
+  text?: string
+  rows?: string[][]
+  description?: string
+}
+
+export interface ReadName {
+  kind: string
+  text: string
+  normal: string
+  region: number | null
+}
+
+/** What was read on a page: with the setup's latest version (current) or an earlier one. */
+export interface PageAnnotations {
+  status: 'not read' | 'read' | 'skipped' | 'left' | 'failed'
+  reason?: string | null
+  model?: string
+  current?: boolean
+  page_type?: string
+  unclear?: string
+  regions: ReadRegion[]
+  names: ReadName[]
+}
+
+/** Where reading the workspace's pages stands, for the approval cards. */
+export interface AnnotationState {
+  pages: number
+  counts: Record<string, number>
+  model: string
+  setup: { version: number; agreed: boolean; table: { what: string; choice: string }[] } | null
+}
+
 export interface FileRecord {
   id: string
   workspace_id: string

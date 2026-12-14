@@ -15,11 +15,13 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from echolot_app import __version__
+from echolot_app.annotation.jobs import mark_interrupted as mark_annotation_interrupted
 from echolot_app.auth import CSRF_HEADER
 from echolot_app.logging import configure_logging
 from echolot_app.neowiki.writeback import mark_interrupted
 from echolot_app.routers import (
     admin,
+    annotation,
     auth,
     chat,
     files,
@@ -144,6 +146,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state = build_state(settings)
         await state.db.create_all()
         await mark_interrupted(state)
+        await mark_annotation_interrupted(state)
         app.state.app = state
         state.poller.start()
         runs = {"executor": settings.executor}
@@ -155,7 +158,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await state.poller.stop()
-            for task in list(state.tasks):  # write-backs; the next start marks them failed
+            for task in list(state.tasks):  # write-backs, page reading; marked failed next start
                 task.cancel()
             await state.runtime.drain()
             await state.executor.aclose()
@@ -208,6 +211,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat.router)
     app.include_router(neowiki.router)
     app.include_router(neowiki.workspace_router)
+    app.include_router(annotation.router)
     return app
 
 

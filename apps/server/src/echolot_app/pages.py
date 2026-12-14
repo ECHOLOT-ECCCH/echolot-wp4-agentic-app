@@ -121,5 +121,25 @@ def render_page(path: Path, kind: str, page: int, width: int) -> bytes:
     return out.getvalue()
 
 
+def step_width(width: int) -> int:
+    """Widths in steps of 100 within the limits, so a viewer resized by a pixel makes no new
+    image."""
+    return max(MIN_WIDTH, min(MAX_WIDTH, -(-width // 100) * 100))
+
+
+def cached_page(source: Path, cache_dir: Path, kind: str, page: int, width: int) -> bytes:
+    """Page ``page`` as a PNG at ``width`` (stepped), made once and kept in ``cache_dir``."""
+    width = step_width(width)
+    cached = cache_dir / f"{page}-{width}.png"
+    if cached.exists():
+        return cached.read_bytes()
+    data = render_page(source, kind, page, width)
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    partial = cached.with_suffix(".part")
+    partial.write_bytes(data)
+    partial.replace(cached)
+    return data
+
+
 def _px(points: float) -> int:
     return round(points * PDF_DPI / 72)

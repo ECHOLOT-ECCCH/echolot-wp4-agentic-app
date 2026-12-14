@@ -7,6 +7,7 @@ import mimetypes
 import re
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 from urllib.parse import quote, unquote
 
 import anyio
@@ -17,8 +18,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from echolot_app import pages, tree
+from echolot_app.annotation.jobs import key_of, latest_reading
+from echolot_app.annotation.setup import Setup, latest_setup
 from echolot_app.db import File, FileKind
-from echolot_app.deps import CurrentStorage, DbSession, require_workspace
+from echolot_app.deps import CurrentSettings, CurrentStorage, DbSession, require_workspace
 from echolot_app.records import RecordsError, RecordsReader, detect_format, normalize
 from echolot_app.schemas import FileOut, ListColumnsIn, RecordOut, RecordsPage
 from echolot_app.storage import LocalStorage, file_key, safe_filename
@@ -283,28 +286,49 @@ async def file_page(
         raise HTTPException(status.HTTP_409_CONFLICT, f"{record.name} holds no pages")
     if not 1 <= page <= int(info["count"]):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"There is no page {page}")
-    # widths in steps of 100, so a viewer resized by a pixel does not make a new image
-    width = max(pages.MIN_WIDTH, min(pages.MAX_WIDTH, -(-width // 100) * 100))
-    cached = storage.local_path(f"{file_dir(record)}/pages/{page}-{width}.png")
-    if not cached.exists():
-        try:
-            data = await anyio.to_thread.run_sync(
-                pages.render_page,
-                storage.local_path(record.rel_path),
-                str(info["kind"]),
-                page,
-                width,
-            )
-        except pages.PagesError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        partial = cached.with_suffix(".part")
-        partial.write_bytes(data)
-        partial.replace(cached)
+    width = pages.step_width(width)
+    try:
+        data = await anyio.to_thread.run_sync(
+            pages.cached_page,
+            storage.local_path(record.rel_path),
+            storage.local_path(f"{file_dir(record)}/pages"),
+            str(info["kind"]),
+            page,
+            width,
+        )
+    except pages.PagesError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     headers = {"Cache-Control": "private, max-age=3600"}
     if record.sha256:
         headers["ETag"] = f'"{record.sha256}-{page}-{width}"'
-    return Response(cached.read_bytes(), media_type="image/png", headers=headers)
+    return Response(data, media_type="image/png", headers=headers)
+
+
+@router.get("/{file_id}/pages/{page}/annotations")
+async def file_page_annotations(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    page: int,
+    db: DbSession,
+    settings: CurrentSettings,
+) -> dict[str, Any]:
+    """What was read on a page (docs/PLAN.md M10.3): with the setup's latest version, or else
+    its latest reading. Regions are in the page's pixels, as ``meta.pages.sizes`` gives them."""
+    record = await get_file_or_404(db, workspace_id, file_id)
+    if not isinstance(record.meta.get("pages"), dict):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{record.name} holds no pages")
+    row = await latest_setup(db, workspace_id)
+    key = key_of("all", Setup.model_validate(row.setup), settings.annotation_model) if row else None
+    found = await latest_reading(db, workspace_id, file_id, page, key)
+    if found is None:
+        return {"status": "not read", "regions": [], "names": []}
+    return {
+        "status": found.status,
+        "reason": found.reason,
+        "model": found.model,
+        "current": found.key == key,
+        **found.reading,
+    }
 
 
 @router.get("/{file_id}/records", response_model=RecordsPage)

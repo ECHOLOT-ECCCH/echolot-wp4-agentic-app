@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass, field
 
 import httpx
+from pydantic_ai.models import Model
 
 from echolot_app.agent.catalog import ModelCatalog
 from echolot_app.agent.runtime import AgentRuntime, PydanticAIRuntime
@@ -39,7 +40,9 @@ class AppState:
     # writes of a write-back keeps a wiki's rate limit at bay
     neowiki_transport: httpx.AsyncBaseTransport | None = None
     neowiki_pace_s: float = 0.2
-    # background work the app started (write-backs), kept until it ends
+    # the model that reads pages, in place of OpenRouter (tests only, docs/PLAN.md M10.3)
+    annotation_model: Model | None = None
+    # background work the app started (write-backs, reading pages), kept until it ends
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
 

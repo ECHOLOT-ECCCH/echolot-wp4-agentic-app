@@ -108,6 +108,14 @@ class Settings(BaseSettings):
     # as https://wiki.example.org/w. Unset: no import from NeoWiki and no write-back.
     neowiki_url: str | None = None
 
+    # Reading scans and PDFs (docs/PLAN.md M10.3): a vision model on OpenRouter, called with the
+    # user's own OpenRouter key (or the server's, when ECHO_MODEL_PROVIDER is openrouter); page
+    # images leave the server for OpenRouter. How many pages are read at once, and how long one
+    # page may take.
+    annotation_model: str = "google/gemini-3.7-flash"
+    annotation_concurrency: int = 4
+    annotation_page_timeout_s: float = 180.0
+
     log_level: str = "INFO"
     log_json: bool = False
     # the API's documentation pages, /api/docs and /api/openapi.json, which answer without a

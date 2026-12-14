@@ -53,6 +53,7 @@ Installing asks for none: the script makes the app's own secrets. Add these afte
 | Key | What for | Where |
 |---|---|---|
 | A model key, from Anthropic, OpenAI, Google, Mistral, OpenRouter or DeepSeek | The agent. **Required** to chat with it | In the app: Settings → Keys |
+| An OpenRouter key | Reading scans and PDFs (a vision model reads the pages; the page images go to OpenRouter). Optional | In the app: Settings → Keys |
 | [Wikifier](https://wikifier.org/register.html) key | `wikifier`, ECHOLOT's default algorithm. Optional | In the app: Settings → Keys |
 | [HiTZ](https://zerbitzuak.hitz.eus/tresnak) key (Profile, Generate new API Key) | `llm_based`. Optional | In the app: Settings → Keys |
 
