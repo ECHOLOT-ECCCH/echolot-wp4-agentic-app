@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from echolot_app import tree
+
 RECORDS_NAME = ".records.jsonl"
 INDEX_NAME = ".records.idx.json"
 INDEX_EVERY = 1000
@@ -46,6 +48,9 @@ class RecordsMeta:
     ragged_lines: list[int] = field(default_factory=list)
     invalid_lines: list[int] = field(default_factory=list)  # JSONL lines that are not objects
     invalid_count: int = 0
+    # JSON records holding other records (docs/PLAN.md M7.10): their values' paths
+    nested: bool = False
+    paths: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         data = {key: value for key, value in self.__dict__.items() if value not in (None, [], 0)}
@@ -98,6 +103,9 @@ def _write(source: Path, rows: Iterator[dict[str, Any]], meta: RecordsMeta) -> N
     target = records_path(source)
     offsets: list[int] = []
     seen: dict[str, None] = dict.fromkeys(meta.columns)
+    # the paths of nested records, as long as some are found (JSON only)
+    found_paths: dict[str, None] = {}
+    tabular = meta.format in TABULAR_FORMATS
     count = 0
     with target.open("wb") as fh:
         for record in rows:
@@ -108,9 +116,15 @@ def _write(source: Path, rows: Iterator[dict[str, Any]], meta: RecordsMeta) -> N
             for key in record:
                 if key not in seen:
                     seen[key] = None
+            if not tabular:
+                meta.nested = meta.nested or tree.is_nested(record)
+                for path in tree.flatten(record):
+                    if path not in found_paths and len(found_paths) < tree.MAX_PATHS:
+                        found_paths[path] = None
             count += 1
     meta.record_count = count
     meta.columns = list(seen)
+    meta.paths = list(found_paths) if meta.nested else []
     index_path(source).write_text(json.dumps(offsets), encoding="utf-8")
 
 

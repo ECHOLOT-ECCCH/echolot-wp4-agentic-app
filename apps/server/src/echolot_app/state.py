@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
+
+import httpx
 
 from echolot_app.agent.catalog import ModelCatalog
 from echolot_app.agent.runtime import AgentRuntime, PydanticAIRuntime
@@ -32,6 +35,12 @@ class AppState:
     # requests for an account (docs/PLAN.md 7.12): every attempt counts, not only failures
     registration_limiter: LoginLimiter
     mailer: Mailer
+    # NeoWiki (docs/PLAN.md 12h): tests replace the network with a fake; the pause between two
+    # writes of a write-back keeps a wiki's rate limit at bay
+    neowiki_transport: httpx.AsyncBaseTransport | None = None
+    neowiki_pace_s: float = 0.2
+    # background work the app started (write-backs), kept until it ends
+    tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
 
 def build_executor(settings: Settings) -> Executor:

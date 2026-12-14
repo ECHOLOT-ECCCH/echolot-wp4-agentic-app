@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -62,6 +62,13 @@ class RecordsPage(BaseModel):
     offset: int
     columns: list[str]
     records: list[RecordOut]
+
+
+class ListColumnsIn(BaseModel):
+    """The fields a list of nested records shows after each record's label (docs/PLAN.md
+    M7.10), by path."""
+
+    columns: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(max_length=50)
 
 
 class ConversationCreate(BaseModel):
@@ -141,20 +148,6 @@ class RunRow(BaseModel):
     ms: int | None
     input: dict[str, Any]
     output: dict[str, Any]
-    decision: dict[str, Any] | None = None
-
-
-class DecisionIn(BaseModel):
-    """A reviewer's choice for one result row: a candidate's QID, or null for "none of these"."""
-
-    qid: str | None = Field(default=None, pattern=r"^Q[1-9][0-9]*$")
-    note: str | None = Field(default=None, max_length=2000)
-
-
-class DecisionOut(BaseModel):
-    row: int
-    value: dict[str, Any]
-    decided_at: datetime
 
 
 class RunRowsPage(BaseModel):
@@ -319,3 +312,128 @@ class ModelChoiceOut(BaseModel):
 
 class ProbeIn(BaseModel):
     model_id: str | None = Field(default=None, max_length=200)
+
+
+# -- NeoWiki (docs/PLAN.md 12h) ------------------------------------------------------------------
+
+
+class NeoWikiAccountIn(BaseModel):
+    """A bot password from the wiki's Special:BotPasswords: ``Name@bot`` and its password."""
+
+    username: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=500)
+
+
+class NeoWikiAccountOut(ApiModel):
+    username: str
+    updated_at: datetime
+    last_used_at: datetime | None
+
+
+class NeoWikiStatusOut(BaseModel):
+    """Whether this server has a NeoWiki (``ECHO_NEOWIKI_URL``) and the user's account there."""
+
+    enabled: bool
+    url: str | None
+    account: NeoWikiAccountOut | None
+
+
+class NeoWikiSchemaOut(BaseModel):
+    """A Schema's whole shape (``neowiki.shape``): its properties with the column each gives,
+    its parts with their fields, its links and what reading the linked records adds."""
+
+    schema_name: str
+    description: str | None
+    dependent: bool
+    properties: list[dict[str, Any]]
+    links: dict[str, list[str]]
+    linked_records: dict[str, list[str]]
+
+
+class NeoWikiImportIn(BaseModel):
+    schema_name: str = Field(min_length=1, max_length=255)
+    limit: int = Field(default=1000, ge=1, le=5000)
+    # the linked records to read in full, by column path; "*" is every link one step away (the
+    # default), [] none (their labels only)
+    follow: list[Annotated[str, Field(min_length=1, max_length=500)]] | None = Field(
+        default=None, max_length=50
+    )
+
+
+class NeoWikiMappingOut(ApiModel):
+    """A version of the workspace's mapping (docs/PLAN.md M7.11)."""
+
+    id: uuid.UUID
+    version: int
+    schema_name: str
+    rows: list[dict[str, Any]]
+    note: str | None
+    author: str
+    created_at: datetime
+
+
+class NeoWikiWriteBackIn(BaseModel):
+    """Which version of the mapping a write-back follows; the latest without one."""
+
+    mapping_version: int | None = Field(default=None, ge=1)
+
+
+class NeoWikiChangeOut(BaseModel):
+    """One field of one record in a write-back: what it would do (preview) or did."""
+
+    row: int
+    rule: int
+    field: str
+    title: str | None
+    record_url: str | None
+    page_id: int | None
+    subject: str | None
+    schema_name: str | None
+    property: str | None
+    before: list[str]
+    after: list[str]
+    outcome: str
+    reason: str
+    violations: list[str]
+    diff_url: str | None
+
+
+class NeoWikiExampleOut(BaseModel):
+    """A record in a preview: its changes, and the record as a tree to mark them on."""
+
+    row: int
+    title: str | None
+    record_url: str | None
+    changes: list[NeoWikiChangeOut]
+    record: dict[str, Any]
+
+
+class NeoWikiRuleCountsOut(BaseModel):
+    field: str
+    counts: dict[str, int]
+
+
+class NeoWikiPreviewOut(BaseModel):
+    wiki: str | None
+    schema_name: str
+    mapping_version: int
+    rows: list[dict[str, Any]]
+    records: int
+    changes: int
+    counts: dict[str, int]
+    rules: list[NeoWikiRuleCountsOut]
+    examples: list[NeoWikiExampleOut]
+
+
+class NeoWikiWritebackOut(ApiModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    status: str
+    total: int
+    done: int
+    counts: dict[str, Any]
+    mapping: dict[str, Any]
+    report_file_id: uuid.UUID | None
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None

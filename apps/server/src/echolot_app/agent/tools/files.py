@@ -1,6 +1,10 @@
 """Tools that look at the workspace's files: what is there, a profile per column, samples,
 search and distinct values. The model sees at most 20 records per call and at most 4,000
-characters per record (docs/PLAN.md 7.10)."""
+characters per record (docs/PLAN.md 7.10).
+
+A file of nested records (a NeoWiki import, JSON with objects inside; docs/PLAN.md M7.10) is
+profiled and searched by its paths ("Birth · Location of Birth"), and its samples show each record
+as a tree without its bookkeeping and empty fields."""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ from pydantic_ai import RunContext, ToolReturn
 from pydantic_ai.toolsets import FunctionToolset
 from sqlalchemy import select
 
+from echolot_app import tree
 from echolot_app.agent.contracts import ToolResult, UiAction, error_result, to_tool_return
 from echolot_app.agent.deps import AgentDeps
 from echolot_app.db import File
@@ -64,26 +69,49 @@ def as_text(value: Any) -> str:
 def clip_record(
     record: dict[str, Any], limit: int = MAX_RECORD_CHARS
 ) -> tuple[dict[str, Any], bool]:
-    """Shorten long string values until the record fits ``limit`` characters as JSON."""
+    """Shorten long string values, nested ones too, until the record fits ``limit`` characters
+    as JSON."""
     if len(json.dumps(record, ensure_ascii=False)) <= limit:
         return record, False
     per_value = max(40, limit // max(len(record), 1))
-    clipped = {
-        key: (
-            value[:per_value] + "…" if isinstance(value, str) and len(value) > per_value else value
-        )
-        for key, value in record.items()
-    }
+    clipped = {key: _shorten(value, per_value) for key, value in record.items()}
     if len(json.dumps(clipped, ensure_ascii=False)) > limit:
         clipped = {k: clip(as_text(v), per_value) for k, v in clipped.items()}
     return clipped, True
 
 
-def _shown(rows: list[tuple[int, dict[str, Any]]]) -> tuple[list[dict[str, Any]], bool]:
+def _shorten(value: Any, limit: int) -> Any:
+    if isinstance(value, str):
+        return value[:limit] + "…" if len(value) > limit else value
+    if isinstance(value, dict):
+        return {k: _shorten(v, limit) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shorten(v, limit) for v in value]
+    return value
+
+
+def nested(record: File) -> bool:
+    """Whether the file's records hold other records, read by their paths."""
+    return bool(record.meta.get("nested"))
+
+
+def fields(record: File) -> list[str]:
+    """What the tools name a file's values by: its paths for nested records, else its columns."""
+    return list(record.meta.get("paths" if nested(record) else "columns") or [])
+
+
+def for_model(record: dict[str, Any], is_nested: bool) -> dict[str, Any]:
+    """A record as the model sees it: a tree without its bookkeeping and empty fields."""
+    return tree.compact(record) if is_nested else record
+
+
+def _shown(
+    rows: list[tuple[int, dict[str, Any]]], is_nested: bool = False
+) -> tuple[list[dict[str, Any]], bool]:
     shown: list[dict[str, Any]] = []
     any_clipped = False
     for row, record in rows:
-        clipped, was_clipped = clip_record(record)
+        clipped, was_clipped = clip_record(for_model(record, is_nested))
         any_clipped |= was_clipped
         shown.append({"row": row, "record": clipped})
     return shown, any_clipped
@@ -124,6 +152,13 @@ async def list_files(ctx: RunContext[AgentDeps]) -> ToolReturn:
             item["columns"] = columns[:MAX_PROFILE_COLUMNS]
             if len(columns) > MAX_PROFILE_COLUMNS:
                 item["more_columns"] = len(columns) - MAX_PROFILE_COLUMNS
+            if nested(f):
+                # records holding records: the tools name their values by path
+                paths = fields(f)
+                item["nested"] = True
+                item["paths"] = paths[:MAX_PROFILE_COLUMNS]
+                if len(paths) > MAX_PROFILE_COLUMNS:
+                    item["more_paths"] = len(paths) - MAX_PROFILE_COLUMNS
         if f.meta.get("error"):
             item["error"] = f.meta["error"]
         files.append(item)
@@ -135,7 +170,7 @@ async def list_files(ctx: RunContext[AgentDeps]) -> ToolReturn:
     return to_tool_return(ToolResult(summary=summary, data={"files": files}))
 
 
-def _profile(reader: RecordsReader, columns: list[str]) -> dict[str, Any]:
+def _profile(reader: RecordsReader, columns: list[str], by_path: bool = False) -> dict[str, Any]:
     wanted = columns[:MAX_PROFILE_COLUMNS]
     filled: Counter[str] = Counter()
     lengths: dict[str, list[int]] = {c: [] for c in wanted}  # [min, max]
@@ -147,8 +182,9 @@ def _profile(reader: RecordsReader, columns: list[str]) -> dict[str, Any]:
         if scanned >= MAX_PROFILE_ROWS:
             break
         scanned += 1
+        values: dict[str, Any] = tree.flat_text(record) if by_path else record
         for column in wanted:
-            value = record.get(column)
+            value = values.get(column)
             if value is None or (isinstance(value, str) and not value.strip()):
                 continue
             filled[column] += 1
@@ -190,7 +226,8 @@ def _profile(reader: RecordsReader, columns: list[str]) -> dict[str, Any]:
 async def profile_file(ctx: RunContext[AgentDeps], file_id: str) -> ToolReturn:
     """Profile a records file column by column: how often each column is filled, how many
     distinct values it has, the most frequent values, a few examples and the value lengths.
-    Use it first on a new file, before sampling records.
+    Use it first on a new file, before sampling records. A file of nested records is profiled
+    by its paths ("Birth · Location of Birth").
 
     Args:
         file_id: The file id from list_files.
@@ -199,8 +236,8 @@ async def profile_file(ctx: RunContext[AgentDeps], file_id: str) -> ToolReturn:
         record, reader = await _records_file(ctx.deps, file_id)
     except FileToolError as exc:
         return error_result(str(exc))
-    columns = list(record.meta.get("columns") or [])
-    result = await anyio.to_thread.run_sync(_profile, reader, columns)
+    columns = fields(record)
+    result = await anyio.to_thread.run_sync(_profile, reader, columns, nested(record))
     notes = []
     if len(columns) > MAX_PROFILE_COLUMNS:
         notes.append(f"only the first {MAX_PROFILE_COLUMNS} of {len(columns)} columns profiled")
@@ -217,7 +254,8 @@ async def profile_file(ctx: RunContext[AgentDeps], file_id: str) -> ToolReturn:
     }
     if notes:
         data["notes"] = notes
-    summary = f"{record.name}: {reader.record_count:,} records, {len(columns)} columns"
+    kind = "paths" if nested(record) else "columns"
+    summary = f"{record.name}: {reader.record_count:,} records, {len(columns)} {kind}"
     return to_tool_return(ToolResult(summary=summary, data=data, ui_actions=[_open(record)]))
 
 
@@ -229,7 +267,8 @@ async def sample_records(
     strategy: Literal["first", "random", "spread"] = "spread",
     offset: int = 0,
 ) -> ToolReturn:
-    """Show a few records of a file. Long values are shortened.
+    """Show a few records of a file. Long values are shortened; nested records are shown as
+    trees, without their bookkeeping (`_neowiki`) and empty fields.
 
     Args:
         file_id: The file id from list_files.
@@ -246,7 +285,7 @@ async def sample_records(
         rows = await anyio.to_thread.run_sync(reader.page, max(offset, 0), n)
     else:
         rows = await anyio.to_thread.run_sync(reader.sample, n, strategy)
-    shown, clipped = _shown(rows)
+    shown, clipped = _shown(rows, nested(record))
     data: dict[str, Any] = {"file": record.name, "record_count": reader.record_count}
     data["records"] = shown
     if clipped:
@@ -257,13 +296,14 @@ async def sample_records(
 
 
 def _search(
-    reader: RecordsReader, query: str, column: str | None, limit: int
+    reader: RecordsReader, query: str, column: str | None, limit: int, by_path: bool = False
 ) -> tuple[list[tuple[int, dict[str, Any]]], int]:
     needle = query.casefold()
     hits: list[tuple[int, dict[str, Any]]] = []
     total = 0
     for row, record in reader.iter_from(0):
-        values = [record.get(column)] if column else list(record.values())
+        found: dict[str, Any] = tree.flat_text(record) if by_path else record
+        values = [found.get(column)] if column else list(found.values())
         if any(v is not None and needle in as_text(v).casefold() for v in values):
             total += 1
             if len(hits) < limit:
@@ -286,7 +326,7 @@ async def search_records(
     Args:
         file_id: The file id from list_files.
         query: The text to look for.
-        column: Only look in this column; all columns when omitted.
+        column: Only look in this column (a path, for nested records); all when omitted.
         limit: How many matching records to show, at most 20.
     """
     try:
@@ -295,11 +335,13 @@ async def search_records(
         return error_result(str(exc))
     if not query.strip():
         return error_result("query is empty")
-    if column and column not in (record.meta.get("columns") or []):
+    if column and column not in fields(record):
         return error_result(f"no column {column!r} in {record.name}")
     limit = max(1, min(limit, MAX_RECORDS))
-    hits, total = await anyio.to_thread.run_sync(_search, reader, query, column, limit)
-    shown, _ = _shown(hits)
+    hits, total = await anyio.to_thread.run_sync(
+        _search, reader, query, column, limit, nested(record)
+    )
+    shown, _ = _shown(hits, nested(record))
     more = "+" if total >= MAX_SEARCH_SCAN_MATCHES else ""
     summary = f"{total:,}{more} record(s) of {record.name} contain {query!r}"
     data = {"file": record.name, "matches": total, "records": shown}
@@ -307,12 +349,14 @@ async def search_records(
     return to_tool_return(ToolResult(summary=summary, data=data, ui_actions=actions))
 
 
-def _distinct(reader: RecordsReader, column: str) -> tuple[Counter[str], int, bool]:
+def _distinct(
+    reader: RecordsReader, column: str, by_path: bool = False
+) -> tuple[Counter[str], int, bool]:
     counter: Counter[str] = Counter()
     empty = 0
     overflow = False
     for _row, record in reader.iter_from(0):
-        value = record.get(column)
+        value = (tree.flat_text(record) if by_path else record).get(column)
         if value is None or (isinstance(value, str) and not value.strip()):
             empty += 1
             continue
@@ -332,17 +376,19 @@ async def distinct_values(
 
     Args:
         file_id: The file id from list_files.
-        column: The column name.
+        column: The column name (a path, for nested records).
         limit: How many values to show, at most 50.
     """
     try:
         record, reader = await _records_file(ctx.deps, file_id)
     except FileToolError as exc:
         return error_result(str(exc))
-    if column not in (record.meta.get("columns") or []):
+    if column not in fields(record):
         return error_result(f"no column {column!r} in {record.name}")
     limit = max(1, min(limit, 50))
-    counter, empty, overflow = await anyio.to_thread.run_sync(_distinct, reader, column)
+    counter, empty, overflow = await anyio.to_thread.run_sync(
+        _distinct, reader, column, nested(record)
+    )
     distinct = f">={MAX_DISTINCT_TRACKED}" if overflow else len(counter)
     data = {
         "file": record.name,
@@ -353,3 +399,41 @@ async def distinct_values(
     }
     summary = f"{column}: {distinct} distinct value(s), {empty:,} empty"
     return to_tool_return(ToolResult(summary=summary, data=data, ui_actions=[_open(record)]))
+
+
+@files_toolset.tool
+async def choose_columns(
+    ctx: RunContext[AgentDeps], file_id: str, columns: list[str]
+) -> ToolReturn:
+    """Choose which fields the record list of a file of nested records shows as columns, after
+    each record's label, and open it: the fields the conversation is about, e.g. ["Equivalent",
+    "Birth · Location of Birth"]. The user can change them in the list too.
+
+    Args:
+        file_id: The file id from list_files.
+        columns: Paths as list_files and profile_file give them, at most 12; [] for the label
+            alone.
+    """
+    try:
+        found, _ = await _records_file(ctx.deps, file_id)
+    except FileToolError as exc:
+        return error_result(str(exc))
+    if not nested(found):
+        return error_result(f"{found.name} is a table: its columns are all shown")
+    try:
+        chosen = tree.chosen_columns(fields(found), columns)
+    except ValueError as exc:
+        return error_result(f"{exc}; list_files gives the paths")
+    async with ctx.deps.session() as db:
+        stored = await db.get(File, found.id)
+        assert stored is not None
+        stored.meta = {**stored.meta, "list_columns": chosen}
+        await db.commit()
+    shown = ", ".join(chosen) or "the label alone"
+    return to_tool_return(
+        ToolResult(
+            summary=f"The list of {found.name} shows {shown}",
+            data={"file": found.name, "list_columns": chosen},
+            ui_actions=[_open(found)],
+        )
+    )

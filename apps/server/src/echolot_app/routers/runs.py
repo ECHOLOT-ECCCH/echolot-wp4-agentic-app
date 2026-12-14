@@ -6,12 +6,13 @@ import uuid
 from typing import Any, Literal
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from echolot_app.db import Author, File, Run, RunDecision, RunStatus, Script, utcnow
+from echolot_app import tree
+from echolot_app.db import Author, File, Run, RunStatus, Script
 from echolot_app.deps import DbSession, State, require_workspace
 from echolot_app.runs.service import (
     RowFilter,
@@ -20,13 +21,11 @@ from echolot_app.runs.service import (
     export_jsonl,
     output_columns,
     refresh_run,
-    result_row_numbers,
     result_rows,
     retry_failed_run,
-    run_decisions,
     start_run,
 )
-from echolot_app.schemas import DecisionIn, DecisionOut, RunCreate, RunOut, RunRow, RunRowsPage
+from echolot_app.schemas import RunCreate, RunOut, RunRow, RunRowsPage
 
 # every route checks that the signed-in user owns the workspace (docs/PLAN.md 7.11)
 router = APIRouter(
@@ -113,14 +112,15 @@ async def run_rows(
     row_status: Literal["ok", "error"] | None = Query(default=None, alias="status"),
     field: str | None = Query(default=None, max_length=200, description="an output field"),
     equals: str | None = Query(default=None, max_length=2000, description="its value"),
-    decided: bool | None = None,
 ) -> RunRowsPage:
-    """Results joined with their input records and decisions; empty until the results arrived.
-    Filters: ``status``, ``field`` + ``equals`` (an output field's value), ``decided``."""
+    """Results joined with their input records; empty until the results arrived. Filters:
+    ``status``, ``field`` + ``equals`` (an output field's value)."""
     run = await get_run_or_404(db, workspace_id, run_id)
     input_file = await db.get(File, run.input_file_id)
     result = await db.get(File, run.result_file_id) if run.result_file_id else None
     in_columns = list(input_file.meta.get("columns") or []) if input_file else []
+    if input_file is not None and input_file.meta.get("nested"):
+        in_columns = tree.list_columns(input_file.meta)
     if input_file is None or result is None:
         return RunRowsPage(
             total=0,
@@ -130,15 +130,18 @@ async def run_rows(
             output_columns=[],
             rows=[],
         )
-    where = RowFilter(status=row_status, field=field, equals=equals, decided=decided)
-    decisions = await run_decisions(db, run.id)
+    where = RowFilter(status=row_status, field=field, equals=equals)
 
     def page() -> tuple[int, list[dict[str, Any]]]:
-        return result_rows(
-            state.storage, input_file, result, offset, limit, where=where, decisions=decisions
-        )
+        return result_rows(state.storage, input_file, result, offset, limit, where=where)
 
     total, rows = await anyio.to_thread.run_sync(page)
+    if input_file.meta.get("nested"):
+        # records holding records: each one's label and the fields its file's list shows
+        in_columns = tree.list_columns(input_file.meta)
+        for r in rows:
+            values = tree.flat_text(r["input"])
+            r["input"] = {c: values.get(c) for c in in_columns}
     return RunRowsPage(
         total=total,
         offset=offset,
@@ -163,12 +166,11 @@ async def export(
     if input_file is None or result is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "The run has no results yet")
     stem = (input_file.name.rsplit(".", 1)[0] or "results") + f"-run-{str(run.id)[:8]}"
-    decisions = await run_decisions(db, run.id)
     if format == "csv":
-        body = export_csv(state.storage, input_file, result, decisions)
+        body = export_csv(state.storage, input_file, result)
         media, name = "text/csv; charset=utf-8", f"{stem}.csv"
     else:
-        body = export_jsonl(state.storage, input_file, result, decisions)
+        body = export_jsonl(state.storage, input_file, result)
         media, name = "application/x-ndjson", f"{stem}.jsonl"
     return StreamingResponse(
         body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'}
@@ -196,43 +198,3 @@ async def retry_failed(
     except RunError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return await run_out(db, retry)
-
-
-@router.put("/{run_id}/rows/{row}/decision", response_model=DecisionOut)
-async def decide(
-    workspace_id: uuid.UUID,
-    run_id: uuid.UUID,
-    row: int,
-    body: DecisionIn,
-    db: DbSession,
-    state: State,
-) -> DecisionOut:
-    """The reviewer's choice for one result row (docs/PLAN.md M3.3)."""
-    run = await get_run_or_404(db, workspace_id, run_id)
-    result = await db.get(File, run.result_file_id) if run.result_file_id else None
-    if result is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "The run has no results yet")
-    rows = await anyio.to_thread.run_sync(result_row_numbers, state.storage, result)
-    if row not in rows:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Row {row} is not in this run's results")
-    value: dict[str, Any] = {"qid": body.qid}
-    if body.note:
-        value["note"] = body.note
-    decision = await db.get(RunDecision, (run.id, row))
-    if decision is None:
-        decision = RunDecision(run_id=run.id, row=row, value=value)
-        db.add(decision)
-    else:
-        decision.value = value
-        decision.decided_at = utcnow()
-    await db.flush()
-    return DecisionOut(row=row, value=decision.value, decided_at=decision.decided_at)
-
-
-@router.delete("/{run_id}/rows/{row}/decision", status_code=status.HTTP_204_NO_CONTENT)
-async def undecide(workspace_id: uuid.UUID, run_id: uuid.UUID, row: int, db: DbSession) -> Response:
-    run = await get_run_or_404(db, workspace_id, run_id)
-    decision = await db.get(RunDecision, (run.id, row))
-    if decision is not None:
-        await db.delete(decision)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

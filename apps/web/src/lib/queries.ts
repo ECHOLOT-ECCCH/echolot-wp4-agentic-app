@@ -13,6 +13,14 @@ import type {
   FileRecord,
   ModelChoice,
   ModelListing,
+  NeoWikiAccount,
+  NeoWikiImportRequest,
+  MappingRow,
+  NeoWikiMapping,
+  NeoWikiPreview,
+  NeoWikiSchemaShape,
+  NeoWikiStatus,
+  NeoWikiWriteback,
   ProbeResult,
   RegisterForm,
   RegistrationInfo,
@@ -54,6 +62,18 @@ export const keys = {
   conversations: (workspaceId: string) => ['workspaces', workspaceId, 'conversations'] as const,
   messages: (workspaceId: string, conversationId: string) =>
     ['workspaces', workspaceId, 'conversations', conversationId, 'messages'] as const,
+  neowiki: ['neowiki'] as const,
+  neowikiSchemas: ['neowiki', 'schemas'] as const,
+  neowikiWrites: (workspaceId: string, runId: string) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes'] as const,
+  neowikiWrite: (workspaceId: string, runId: string, writeId: string) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-writes', writeId] as const,
+  neowikiPreview: (workspaceId: string, runId: string, version: number | null) =>
+    ['workspaces', workspaceId, 'runs', runId, 'neowiki-preview', version] as const,
+  neowikiSchema: (name: string) => ['neowiki', 'schemas', name] as const,
+  mappings: (workspaceId: string) => ['workspaces', workspaceId, 'mappings'] as const,
+  mapping: (workspaceId: string, version: number) =>
+    ['workspaces', workspaceId, 'mappings', version] as const,
 }
 
 const base = (workspaceId: string) => `/api/workspaces/${workspaceId}`
@@ -98,6 +118,19 @@ export function useDeleteFile(workspaceId: string) {
   return useMutation({
     mutationFn: (fileId: string) =>
       api<void>(`${base(workspaceId)}/files/${fileId}`, { method: 'DELETE' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.files(workspaceId) }),
+  })
+}
+
+/** The fields a list of nested records shows after the label (docs/PLAN.md M7.10). */
+export function useSetListColumns(workspaceId: string, fileId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (columns: string[]) =>
+      api<FileRecord>(`${base(workspaceId)}/files/${fileId}/list-columns`, {
+        method: 'PUT',
+        json: { columns },
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.files(workspaceId) }),
   })
 }
@@ -208,7 +241,6 @@ export interface RowsFilter {
   status?: 'ok' | 'error'
   field?: string
   equals?: string
-  decided?: boolean
 }
 
 export function useRunRows(
@@ -224,7 +256,6 @@ export function useRunRows(
   if (filter.status) query.set('status', filter.status)
   if (filter.field) query.set('field', filter.field)
   if (filter.equals !== undefined) query.set('equals', filter.equals)
-  if (filter.decided !== undefined) query.set('decided', String(filter.decided))
   const params = query.toString()
   return useQuery({
     // the run's status is in the key: the rows appear when the run is done
@@ -232,24 +263,6 @@ export function useRunRows(
     queryFn: () => api<RunRowsPage>(`${base(workspaceId)}/runs/${runId}/rows?${params}`),
     enabled: Boolean(run?.result_file_id),
     placeholderData: keepPreviousData,
-  })
-}
-
-/** Set (a QID, or null for "none of these") or clear (undefined) a row's decision. */
-export function useDecide(workspaceId: string, runId: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: ({ row, qid }: { row: number; qid: string | null | undefined }) =>
-      qid === undefined
-        ? api<void>(`${base(workspaceId)}/runs/${runId}/rows/${row}/decision`, {
-            method: 'DELETE',
-          })
-        : api<unknown>(`${base(workspaceId)}/runs/${runId}/rows/${row}/decision`, {
-            method: 'PUT',
-            json: { qid },
-          }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: [...keys.run(workspaceId, runId), 'rows'] }),
   })
 }
 
@@ -324,6 +337,8 @@ export function refreshAfterAction(
     void queryClient.invalidateQueries({ queryKey: keys.scripts(workspaceId), exact: true })
   } else if (action.type === 'open_run') {
     void queryClient.invalidateQueries({ queryKey: keys.runs(workspaceId) })
+  } else if (action.type === 'open_mapping') {
+    void queryClient.invalidateQueries({ queryKey: keys.mappings(workspaceId), exact: true })
   }
 }
 
@@ -333,6 +348,7 @@ export function refreshAfterTurn(queryClient: QueryClient, workspaceId: string) 
   void queryClient.invalidateQueries({ queryKey: keys.task(workspaceId) })
   void queryClient.invalidateQueries({ queryKey: keys.scripts(workspaceId), exact: true })
   void queryClient.invalidateQueries({ queryKey: keys.runs(workspaceId), exact: true })
+  void queryClient.invalidateQueries({ queryKey: keys.mappings(workspaceId), exact: true })
 }
 
 // --- accounts (docs/PLAN.md 7.11) --------------------------------------------------------------
@@ -537,5 +553,184 @@ export function useDeleteServiceKey() {
   return useMutation({
     mutationFn: (name: string) => api<void>(`/api/me/service-keys/${name}`, { method: 'DELETE' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.serviceKeys }),
+  })
+}
+
+// --- NeoWiki: the user's account, import and write-back (docs/PLAN.md 12h) --------------------
+
+export function useNeoWiki() {
+  return useQuery({
+    queryKey: keys.neowiki,
+    queryFn: () => api<NeoWikiStatus>('/api/neowiki'),
+    staleTime: 60_000,
+  })
+}
+
+/** The account in the cached status: the answers carry it. A new or removed account also
+ *  drops the Schemas, which were read (or refused) with the account before. */
+function cacheNeoWikiAccount(
+  queryClient: QueryClient,
+  account: NeoWikiAccount | null,
+  { changed }: { changed: boolean },
+) {
+  queryClient.setQueryData<NeoWikiStatus>(keys.neowiki, (status) =>
+    status ? { ...status, account } : status,
+  )
+  if (changed) queryClient.removeQueries({ queryKey: keys.neowikiSchemas })
+}
+
+/** Signs in with the bot password first: stored only when NeoWiki accepts it. */
+export function useSaveNeoWikiAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { username: string; password: string }) =>
+      api<NeoWikiAccount>('/api/me/neowiki-account', { method: 'PUT', json: body }),
+    onSuccess: (account) => cacheNeoWikiAccount(queryClient, account, { changed: true }),
+  })
+}
+
+export function useTestNeoWikiAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<NeoWikiAccount>('/api/me/neowiki-account/test', { method: 'POST' }),
+    onSuccess: (account) => cacheNeoWikiAccount(queryClient, account, { changed: false }),
+  })
+}
+
+export function useDeleteNeoWikiAccount() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<void>('/api/me/neowiki-account', { method: 'DELETE' }),
+    onSuccess: () => cacheNeoWikiAccount(queryClient, null, { changed: true }),
+  })
+}
+
+export function useNeoWikiSchemas() {
+  return useQuery({
+    queryKey: keys.neowikiSchemas,
+    queryFn: () => api<string[]>('/api/neowiki/schemas'),
+    staleTime: 5 * 60_000,
+  })
+}
+
+/** One request to the wiki per record: it can take a while. */
+export function useImportFromNeoWiki(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: NeoWikiImportRequest) =>
+      api<FileRecord>(`${base(workspaceId)}/files/neowiki`, { method: 'POST', json: body }),
+    // the file list has the new file before anyone opens it
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: keys.files(workspaceId), exact: true }),
+  })
+}
+
+/** A Schema's whole shape: its fields by path, its parts and links (for the mapping's editor). */
+export function useNeoWikiSchema(name: string | null) {
+  return useQuery({
+    queryKey: keys.neowikiSchema(name ?? ''),
+    queryFn: () =>
+      api<NeoWikiSchemaShape>(`/api/neowiki/schemas/${encodeURIComponent(name ?? '')}`),
+    enabled: Boolean(name),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+}
+
+/** The mapping's versions, newest first (docs/PLAN.md M7.11). */
+export function useMappings(workspaceId: string) {
+  return useQuery({
+    queryKey: keys.mappings(workspaceId),
+    queryFn: () => api<NeoWikiMapping[]>(`${base(workspaceId)}/neowiki/mappings`),
+  })
+}
+
+/** A new version of the mapping, checked against the Schema in NeoWiki. */
+export function useSaveMapping(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { schema_name: string; rows: MappingRow[]; note?: string }) =>
+      api<NeoWikiMapping>(`${base(workspaceId)}/neowiki/mappings`, { method: 'POST', json: body }),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: keys.mappings(workspaceId), exact: true }),
+  })
+}
+
+/** What a write-back by a version of the mapping (the latest without one) would do, as of the
+ *  import: nothing is written. */
+export function useNeoWikiPreview(workspaceId: string, runId: string) {
+  return useMutation({
+    mutationFn: (version: number | null) =>
+      api<NeoWikiPreview>(`${base(workspaceId)}/runs/${runId}/neowiki/preview`, {
+        method: 'POST',
+        json: { mapping_version: version },
+      }),
+  })
+}
+
+/** The same preview for a write-back the agent asks to make, on its approval card. */
+export function useNeoWikiPreviewOf(workspaceId: string, runId: string, version: number | null) {
+  return useQuery({
+    queryKey: keys.neowikiPreview(workspaceId, runId, version),
+    queryFn: () =>
+      api<NeoWikiPreview>(`${base(workspaceId)}/runs/${runId}/neowiki/preview`, {
+        method: 'POST',
+        json: { mapping_version: version },
+      }),
+    retry: false, // a refusal is an answer: not a NeoWiki run, no mapping, a field it lacks
+  })
+}
+
+export function useStartNeoWikiWrite(workspaceId: string, runId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (version: number | null) =>
+      api<NeoWikiWriteback>(`${base(workspaceId)}/runs/${runId}/neowiki/writes`, {
+        method: 'POST',
+        json: { mapping_version: version },
+      }),
+    onSuccess: (write) => {
+      queryClient.setQueryData(keys.neowikiWrite(workspaceId, runId, write.id), write)
+      void queryClient.invalidateQueries({
+        queryKey: keys.neowikiWrites(workspaceId, runId),
+        exact: true,
+      })
+    },
+  })
+}
+
+/** The run's write-backs, newest first. */
+export function useNeoWikiWrites(workspaceId: string, runId: string) {
+  return useQuery({
+    queryKey: keys.neowikiWrites(workspaceId, runId),
+    queryFn: () => api<NeoWikiWriteback[]>(`${base(workspaceId)}/runs/${runId}/neowiki/writes`),
+  })
+}
+
+const WRITE_REFRESH_MS = 2000
+
+/** One write-back, followed while it runs. When it ends, its report joins the file list. */
+export function useNeoWikiWrite(workspaceId: string, runId: string, writeId: string | null) {
+  const queryClient = useQueryClient()
+  return useQuery({
+    queryKey: keys.neowikiWrite(workspaceId, runId, writeId ?? ''),
+    queryFn: async () => {
+      const write = await api<NeoWikiWriteback>(
+        `${base(workspaceId)}/runs/${runId}/neowiki/writes/${writeId}`,
+      )
+      const before = queryClient.getQueryData<NeoWikiWriteback>(
+        keys.neowikiWrite(workspaceId, runId, write.id),
+      )
+      if (before?.status === 'running' && write.status !== 'running') {
+        void queryClient.invalidateQueries({
+          queryKey: keys.neowikiWrites(workspaceId, runId),
+          exact: true,
+        })
+        void queryClient.invalidateQueries({ queryKey: keys.files(workspaceId), exact: true })
+      }
+      return write
+    },
+    enabled: Boolean(writeId),
+    refetchInterval: (query) => (query.state.data?.status === 'running' ? WRITE_REFRESH_MS : false),
   })
 }

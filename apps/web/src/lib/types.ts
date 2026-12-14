@@ -20,6 +20,13 @@ export interface FileMeta {
   ragged_rows?: number
   invalid_count?: number
   error?: string
+  /** Records that hold records (docs/PLAN.md M7.10): their values' paths, and the fields the
+   *  list of records shows after the label (the first few until chosen). */
+  nested?: boolean
+  paths?: string[]
+  list_columns?: string[]
+  /** Set on a file imported from NeoWiki (docs/PLAN.md M7.4). */
+  neowiki?: NeoWikiOrigin
   [key: string]: unknown
 }
 
@@ -60,7 +67,7 @@ export interface Conversation {
   updated_at: string
 }
 
-export type UiActionType = 'open_file' | 'open_task' | 'open_script' | 'open_run'
+export type UiActionType = 'open_file' | 'open_task' | 'open_script' | 'open_run' | 'open_mapping'
 
 export interface UiAction {
   type: UiActionType
@@ -68,6 +75,7 @@ export interface UiAction {
   script_version?: number
   run_id?: string
   row?: number
+  mapping_version?: number
 }
 
 export interface ToolResultPayload {
@@ -130,7 +138,6 @@ export interface RunRow {
   ms: number | null
   input: Record<string, unknown>
   output: Record<string, unknown>
-  decision: { qid: string | null; note?: string } | null
 }
 
 export interface RunRowsPage {
@@ -236,4 +243,199 @@ export interface ProbeResult {
   model_id: string
   latency_ms: number
   message: string
+}
+
+// --- NeoWiki (docs/PLAN.md 12h) ----------------------------------------------------------------
+
+export interface NeoWikiAccount {
+  /** The bot password's user name (Name@bot); the password never comes back. */
+  username: string
+  updated_at: string
+  last_used_at: string | null
+}
+
+/** Whether this server has a NeoWiki, and the user's account there. */
+export interface NeoWikiStatus {
+  enabled: boolean
+  url: string | null
+  account: NeoWikiAccount | null
+}
+
+/** A property of a Schema as NeoWiki defines it; constraints are `{value, severity}`. */
+export interface NeoWikiPropertyDefinition {
+  type: string
+  description?: string
+  required?: { value: unknown; severity?: string }
+  multiple?: { value: unknown; severity?: string }
+  [key: string]: unknown
+}
+
+export interface NeoWikiViolationCount {
+  property: string
+  code: string
+  severity: string
+  records: number
+}
+
+/** `meta.neowiki` of an imported file: where it came from and what the check found. */
+export interface NeoWikiOrigin {
+  wiki: string
+  schema: string
+  account: string
+  imported_at: string
+  count: number
+  complete: boolean
+  /** "tree" for records as trees (M7.10); missing on files imported before, with flat records. */
+  records?: string
+  /** Where NeoWiki shows a Subject, with `{id}` for its ID. */
+  subject_url?: string
+  /** The linked records read in full, by column path: "*" is every link one step away, []
+   *  none. Missing on files imported before imports read them (their labels only). */
+  follow?: string[]
+  linked?: { read: number; unreadable: number; unused_paths: string[] }
+  schema_definition?: {
+    propertyDefinitions?: Record<string, NeoWikiPropertyDefinition>
+    [key: string]: unknown
+  }
+  check?: { records_wanting: number; violations: NeoWikiViolationCount[] }
+}
+
+/** What a change to one field would do (a preview), or did (a write-back), in this order. */
+export type NeoWikiOutcome =
+  | 'write'
+  | 'replace'
+  | 'add'
+  | 'remove'
+  | 'create'
+  | 'written'
+  | 'replaced'
+  | 'added'
+  | 'removed'
+  | 'created'
+  | 'same'
+  | 'different'
+  | 'no_value'
+  | 'missing'
+  | 'not_found'
+  | 'conflict'
+  | 'refused'
+  | 'failed'
+
+/** An import from NeoWiki; without ``follow`` it reads every link one step away. */
+export interface NeoWikiImportRequest {
+  schema_name: string
+  limit: number
+  follow?: string[]
+}
+
+/** One property in a Schema's shape (`GET /api/neowiki/schemas/{name}`). */
+export interface NeoWikiShapeProperty {
+  name: string
+  type: string
+  /** The path an import gives it, where that differs from its name. */
+  column?: string
+  required?: boolean
+  multiple?: boolean
+  description?: string
+  part_of_the_record?: string[]
+  fields?: NeoWikiShapeProperty[]
+  links_to?: string[]
+}
+
+/** A Schema's whole shape: its properties, its parts with their fields, its links. */
+export interface NeoWikiSchemaShape {
+  schema_name: string
+  description: string | null
+  dependent: boolean
+  properties: NeoWikiShapeProperty[]
+  links: Record<string, string[]>
+  linked_records: Record<string, string[]>
+}
+
+/** One row of the mapping (docs/PLAN.md M7.11): a field of the record, by its path, and where
+ *  its value comes from. */
+export interface MappingRow {
+  field: string
+  /** A template over the run's output columns and the record's fields, or fixed text. */
+  value: string
+  if_set: 'keep' | 'replace' | 'add'
+  if_empty: 'skip' | 'remove'
+  /** A link (M7.12): the Schema of the records it points to, when it can point to several. */
+  target?: string | null
+  /** A link: how its record is found, "Label" (by name) or one of the record's fields. */
+  find_by?: string
+  /** A link: when no record is found, leave the field alone or create the record. */
+  if_none?: 'skip' | 'create'
+  /** A link that creates its record: the new record's values by field ("Label" its name). */
+  create?: Record<string, string>
+  /** A part (M7.13): its fields' values; a field linking to a record names it by its name. */
+  fields?: Record<string, string>
+  /** A part: the fields that pick the part the record has; none matching, one is added. */
+  match?: string[]
+}
+
+/** A version of the workspace's mapping: where a write-back puts values in NeoWiki. */
+export interface NeoWikiMapping {
+  id: string
+  version: number
+  schema_name: string
+  rows: MappingRow[]
+  note: string | null
+  author: 'agent' | 'user'
+  created_at: string
+}
+
+/** One field of one record in a write-back: what it would do (preview) or did (report). */
+export interface NeoWikiChange {
+  row: number
+  rule: number
+  field: string
+  title: string | null
+  record_url: string | null
+  page_id: number | null
+  subject: string | null
+  schema_name: string | null
+  property: string | null
+  before: string[]
+  after: string[]
+  outcome: string
+  reason: string
+  violations: string[]
+  diff_url: string | null
+}
+
+/** A record in a preview: its changes, and the record as a tree to show them on. */
+export interface NeoWikiExample {
+  row: number
+  title: string | null
+  record_url: string | null
+  changes: NeoWikiChange[]
+  record: Record<string, unknown>
+}
+
+export interface NeoWikiPreview {
+  wiki: string | null
+  schema_name: string
+  mapping_version: number
+  rows: MappingRow[]
+  records: number
+  changes: number
+  counts: Record<string, number>
+  rules: { field: string; counts: Record<string, number> }[]
+  examples: NeoWikiExample[]
+}
+
+export interface NeoWikiWriteback {
+  id: string
+  run_id: string
+  status: 'running' | 'done' | 'failed'
+  total: number
+  done: number
+  counts: Record<string, number>
+  /** The version of the mapping it followed, as it was. */
+  mapping: { version: number; schema_name: string; rows: MappingRow[] }
+  report_file_id: string | null
+  error: string | null
+  created_at: string
+  finished_at: string | null
 }

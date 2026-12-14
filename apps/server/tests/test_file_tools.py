@@ -88,3 +88,83 @@ async def test_bad_file_ids_are_errors_the_model_can_read(
     assert "has no records" in not_records["summary"]
     junk = await call_tool(workspace.deps, "profile_file", {"file_id": "people.csv"})
     assert "not a file id" in junk["summary"]
+
+
+NESTED = (
+    b'{"Label": "Pio Baroja", "Equivalent": "http://www.wikidata.org/entity/Q220980", '
+    b'"Birth": [{"Place": [{"Label": "San Sebastian", "_neowiki": {"subject": "s2"}}]}], '
+    b'"Note": "", "_neowiki": {"subject": "s1"}}\n'
+    b'{"Label": "Jorge Oteiza", "Birth": [{"Place": [{"Label": "Orio"}]}], '
+    b'"Identifier": [{"Type": "VIAF", "Value": "1"}, {"Type": "GND", "Value": "2"}]}\n'
+    b'{"Label": "Eduardo Chillida", "Birth": [{"Place": [{"Label": "San Sebastian"}]}]}\n'
+)
+
+
+async def test_nested_records_are_read_by_their_paths(
+    client: httpx.AsyncClient, workspace: Workspace
+) -> None:
+    fid = await upload(client, workspace.id, "people.jsonl", NESTED)
+    listed = await call_tool(workspace.deps, "list_files", {})
+    [found] = listed["data"]["files"]
+    assert found["nested"] is True
+    assert found["paths"] == [
+        "Label",
+        "Equivalent",
+        "Birth · Place",
+        "Identifier · Type",
+        "Identifier · Value",
+    ]
+
+    profile = await call_tool(workspace.deps, "profile_file", {"file_id": fid})
+    assert profile["summary"] == "people.jsonl: 3 records, 5 paths"
+    place = next(c for c in profile["data"]["columns"] if c["column"] == "Birth · Place")
+    assert place["filled"] == 3 and place["top_values"] == [{"value": "San Sebastian", "count": 2}]
+
+    sample = await call_tool(
+        workspace.deps, "sample_records", {"file_id": fid, "strategy": "first", "n": 1}
+    )
+    # the tree without its bookkeeping and empty fields
+    assert sample["data"]["records"][0]["record"] == {
+        "Label": "Pio Baroja",
+        "Equivalent": "http://www.wikidata.org/entity/Q220980",
+        "Birth": [{"Place": [{"Label": "San Sebastian"}]}],
+    }
+
+    found_in = await call_tool(
+        workspace.deps,
+        "search_records",
+        {"file_id": fid, "query": "orio", "column": "Birth · Place"},
+    )
+    assert [r["row"] for r in found_in["data"]["records"]] == [1]
+    viaf = await call_tool(
+        workspace.deps, "distinct_values", {"file_id": fid, "column": "Identifier · Type"}
+    )
+    assert viaf["data"]["values"] == [{"value": "VIAF; GND", "count": 1}]
+    assert viaf["data"]["empty"] == 2
+
+
+async def test_the_fields_the_record_list_shows(
+    client: httpx.AsyncClient, workspace: Workspace
+) -> None:
+    fid = await upload(client, workspace.id, "people.jsonl", NESTED)
+    chosen = await call_tool(
+        workspace.deps, "choose_columns", {"file_id": fid, "columns": ["Birth · Place"]}
+    )
+    assert chosen["summary"] == "The list of people.jsonl shows Birth · Place"
+    stored = await client.get(f"/api/workspaces/{workspace.id}/files/{fid}")
+    assert stored.json()["meta"]["list_columns"] == ["Birth · Place"]
+    unknown = await call_tool(
+        workspace.deps, "choose_columns", {"file_id": fid, "columns": ["Birth · Year"]}
+    )
+    assert unknown["summary"].startswith("Error: no such field: 'Birth · Year'")
+
+    url = f"/api/workspaces/{workspace.id}/files/{fid}/list-columns"
+    changed = await client.put(url, json={"columns": ["Equivalent", "Identifier · Value"]})
+    assert changed.status_code == 200
+    assert changed.json()["meta"]["list_columns"] == ["Equivalent", "Identifier · Value"]
+    assert (await client.put(url, json={"columns": ["Nope"]})).status_code == 422
+    flat = await upload(client, workspace.id, "people.csv", PEOPLE)
+    table = await client.put(
+        f"/api/workspaces/{workspace.id}/files/{flat}/list-columns", json={"columns": []}
+    )
+    assert table.status_code == 409

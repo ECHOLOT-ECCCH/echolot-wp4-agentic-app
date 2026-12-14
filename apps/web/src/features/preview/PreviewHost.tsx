@@ -3,6 +3,9 @@ import { DownloadIcon, FileSearchIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { MappingView } from '@/features/mapping/MappingView'
+import { NeoWikiBanner } from '@/features/preview/NeoWikiBanner'
+import { RecordBrowser } from '@/features/preview/RecordBrowser'
 import { Pager, RecordsTable } from '@/features/preview/RecordsTable'
 import { TextPreview } from '@/features/preview/TextPreview'
 import { RunView } from '@/features/runs/RunView'
@@ -34,6 +37,15 @@ export function PreviewHost({ workspaceId }: { workspaceId: string }) {
   }
   if (target.kind === 'script') {
     return <ScriptView workspaceId={workspaceId} version={target.version} />
+  }
+  if (target.kind === 'mapping') {
+    return (
+      <MappingView
+        key={target.version ?? 'latest'}
+        workspaceId={workspaceId}
+        version={target.version}
+      />
+    )
   }
   if (target.kind === 'run') {
     return (
@@ -69,7 +81,9 @@ export function PreviewHost({ workspaceId }: { workspaceId: string }) {
         </Button>
       </div>
       <div className="min-h-0 flex-1">
-        {isRecordsFile(file) ? (
+        {isRecordsFile(file) && file.meta.nested ? (
+          <RecordBrowser key={file.id} workspaceId={workspaceId} file={file} row={target.row} />
+        ) : isRecordsFile(file) ? (
           <FileTable key={file.id} workspaceId={workspaceId} file={file} row={target.row} />
         ) : file.meta.error ? (
           <Empty title="Not readable as records" body={file.meta.error} />
@@ -114,6 +128,7 @@ function FileTable({
 
   return (
     <div className="flex h-full flex-col">
+      {file.meta.neowiki && <NeoWikiBanner origin={file.meta.neowiki} />}
       <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3">
         <Pager offset={offset} total={page.data?.total ?? 0} onOffset={setOffset} />
         {page.isFetching && <span className="text-muted-foreground text-xs">loading…</span>}

@@ -1,9 +1,18 @@
-import type { ToolCallMessagePartComponent } from '@assistant-ui/react'
+import type {
+  ToolCallMessagePart,
+  ToolCallMessagePartComponent,
+  ToolCallMessagePartStatus,
+} from '@assistant-ui/react'
 import { PaperclipIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import { ToolFallback } from '@/components/assistant-ui/elements/tool-fallback.aui'
-import { RunBody, ServiceCallArgs, SubmitRunArgs } from '@/features/chat/runCards'
+import {
+  NeoWikiWriteBackArgs,
+  RunBody,
+  ServiceCallArgs,
+  SubmitRunArgs,
+} from '@/features/chat/runCards'
 import { TOOL_LABELS } from '@/features/chat/toolLabels'
 import { fileDownloadUrl } from '@/lib/api'
 import type { ToolResultPayload } from '@/lib/types'
@@ -25,10 +34,21 @@ const TOOL_BODIES: Record<string, (props: BodyProps) => React.ReactNode> = {
 /** Tools whose arguments deserve a readable view (the approval card shows them). */
 const TOOL_ARGS: Record<
   string,
-  (props: { argsText?: string; workspaceId: string }) => React.ReactNode
+  (props: { argsText?: string; workspaceId: string; awaitingDecision: boolean }) => React.ReactNode
 > = {
   submit_run: SubmitRunArgs,
   service_call: ServiceCallArgs,
+  neowiki_write_back: NeoWikiWriteBackArgs,
+}
+
+/** Whether a call waits for the user's Allow or Deny: the decision, once made, ends it even
+ *  before the next answer arrives. */
+export function isAwaitingDecision(
+  status: ToolCallMessagePartStatus | undefined,
+  approval: ToolCallMessagePart['approval'],
+): boolean {
+  if (status?.type !== 'requires-action') return false
+  return approval == null || (approval.approved === undefined && approval.resolution === undefined)
 }
 
 function isToolResult(value: unknown): value is ToolResultPayload {
@@ -65,7 +85,11 @@ export function makeGenericToolCard(workspaceId: string): ToolCallMessagePartCom
         <ToolFallback.Content>
           <ToolFallback.Error status={status} />
           {Args ? (
-            <Args argsText={argsText} workspaceId={workspaceId} />
+            <Args
+              argsText={argsText}
+              workspaceId={workspaceId}
+              awaitingDecision={isAwaitingDecision(status, approval)}
+            />
           ) : (
             <ToolFallback.Args argsText={argsText} />
           )}

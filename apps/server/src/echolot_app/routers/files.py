@@ -16,10 +16,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from echolot_app import tree
 from echolot_app.db import File, FileKind
 from echolot_app.deps import CurrentStorage, DbSession, require_workspace
 from echolot_app.records import RecordsError, RecordsReader, detect_format, normalize
-from echolot_app.schemas import FileOut, RecordOut, RecordsPage
+from echolot_app.schemas import FileOut, ListColumnsIn, RecordOut, RecordsPage
 from echolot_app.storage import LocalStorage, file_key, safe_filename
 
 # every route checks that the signed-in user owns the workspace (docs/PLAN.md 7.11)
@@ -272,6 +273,23 @@ async def file_records(
         columns=list(record.meta.get("columns") or []),
         records=[RecordOut(row=row, record=data) for row, data in page],
     )
+
+
+@router.put("/{file_id}/list-columns", response_model=FileOut)
+async def set_list_columns(
+    workspace_id: uuid.UUID, file_id: uuid.UUID, body: ListColumnsIn, db: DbSession
+) -> FileOut:
+    """Which fields the list of a file's nested records shows after the label."""
+    record = await get_file_or_404(db, workspace_id, file_id)
+    if not record.meta.get("nested"):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{record.name} has no nested records")
+    try:
+        chosen = tree.chosen_columns(list(record.meta.get("paths") or []), body.columns)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    record.meta = {**record.meta, "list_columns": chosen}
+    await db.flush()
+    return FileOut.model_validate(record)
 
 
 @router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

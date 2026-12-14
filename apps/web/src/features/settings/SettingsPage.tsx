@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { UserMenu } from '@/features/auth/UserMenu'
 import { ModelPicker } from '@/features/settings/ModelPicker'
+import { NeoWikiSection } from '@/features/settings/NeoWikiSection'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatDate } from '@/lib/format'
 import {
@@ -82,6 +83,7 @@ export function SettingsPage() {
         <TabsContent value="keys" className="flex flex-col gap-6 pt-2">
           <ModelSection />
           <ServiceKeysSection />
+          <NeoWikiSection />
         </TabsContent>
         <TabsContent value="account" className="pt-2">
           {me.data && <AccountSection user={me.data} />}

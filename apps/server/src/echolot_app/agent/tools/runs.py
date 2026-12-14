@@ -15,7 +15,7 @@ from pydantic_ai.toolsets import FunctionToolset
 
 from echolot_app.agent.contracts import ToolResult, UiAction, error_result, to_tool_return
 from echolot_app.agent.deps import AgentDeps
-from echolot_app.agent.tools.files import clip_record
+from echolot_app.agent.tools.files import clip_record, for_model, nested
 from echolot_app.db import Author, File, Run, RunStatus, Script
 from echolot_app.runs.service import (
     RowFilter,
@@ -23,7 +23,6 @@ from echolot_app.runs.service import (
     refresh_run,
     result_rows,
     retry_failed_run,
-    run_decisions,
     start_run,
 )
 from echolot_app.schemas import RunCreate
@@ -87,7 +86,6 @@ async def _rows(
     async with deps.session() as db:
         source = await db.get(File, run.input_file_id)
         result = await db.get(File, run.result_file_id) if run.result_file_id else None
-        decisions = await run_decisions(db, run.id)
     if source is None or result is None:
         return 0, []
 
@@ -99,13 +97,12 @@ async def _rows(
             offset,
             n,
             where=RowFilter(status=status),
-            decisions=decisions,
         )
 
     total, rows = await anyio.to_thread.run_sync(page)
     shown = []
     for row in rows:
-        row["input"], _ = clip_record(row["input"], 2000)
+        row["input"], _ = clip_record(for_model(row["input"], nested(source)), 2000)
         row["output"], _ = clip_record(row["output"], 2000)
         shown.append(row)
     return total, shown
@@ -234,8 +231,7 @@ async def run_results(
     status: Literal["ok", "error"] | None = None,
     offset: int = 0,
 ) -> ToolReturn:
-    """Results of a finished run: each record's input next to the script's output (or error),
-    and the reviewer's decision when there is one (a chosen QID, or null for "none of these").
+    """Results of a finished run: each record's input next to the script's output (or error).
     Long values are shortened.
 
     Args:

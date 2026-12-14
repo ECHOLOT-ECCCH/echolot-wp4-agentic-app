@@ -20,7 +20,7 @@ OpenRouter or DeepSeek with their own key.
 Cut down from the Elexifier app (dictionary conversion; last commit `98999b1`). Built and
 tested: workspaces, file upload with a paged records view, task notes, the agent chat with
 approvals, versioned scripts, runs on a local executor or a Prefect deployment (the runner in
-`runner/`), results with reconciliation candidates, per-row decisions and CSV/JSONL export, accounts with
+`runner/`), results with reconciliation candidates and CSV/JSONL export, accounts with
 private workspaces, and bring-your-own model keys (PLAN 7.11).
 Still open: the checks with a real model and the owner's own data (M1.7, M3.1, M3.4). See
 [docs/PLAN.md](docs/PLAN.md) for the architecture, contracts, milestones and current status,

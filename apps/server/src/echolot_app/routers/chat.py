@@ -225,6 +225,7 @@ async def chat(
         settings=settings,
         executor=state.executor,
         conversation_id=conversation.id,
+        app=state,
     )
 
     async def on_complete(summary: RunSummary) -> None:

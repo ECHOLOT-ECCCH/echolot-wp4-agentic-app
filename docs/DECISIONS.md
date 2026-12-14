@@ -1124,3 +1124,260 @@ before it, and an edited pull request description keeps its earlier text in its 
 - Whatever was copied while the earlier history was public stays where it was copied; the fresh
   start keeps the history clean from here on.
 
+## 2026-12-03 The NeoWiki round trip (M7)
+
+The owner: the workbench takes records out of NeoWiki, the ECHOLOT core, changes them
+(reconciliation first) and writes them back. The first case: Persons get their `Equivalent`
+from reconciliation. Each user writes with their own NeoWiki bot password. Testing runs on the
+workbench's own Prefect, so as not to bother ACDH; full runs there stay the aim (milestone 8).
+
+- **ECHOLOT's Schemas** are those of
+  [echolot-T2.3-semantic-interoperability](https://github.com/ECHOLOT-ECCCH/echolot-T2.3-semantic-interoperability)
+  (`schemas/`, 72 on 2026-11-11). 237 of their 312 properties are relations: a Person's names,
+  identifiers and birth are Subjects of their own, 20 Schemas' Subjects dependent (on their
+  host's page). Eleven Schemas have an `Equivalent` URL property, where a reconciled Wikidata URI
+  goes. None marks a constraint as an error, so NeoWiki refuses only wrong types (an invalid URL,
+  a relation to the wrong kind of Subject): a Person without its required `Equivalent` is saved
+  with a warning. Tried on a test wiki: `Q220980` as `Equivalent` is an `invalid-url` error,
+  `http://www.wikidata.org/entity/Q220980` passes.
+- **Validation.** NeoWiki checks every write through its REST API (its ADR 21, asked for by
+  ECHOLOT), answers with the violations, and offers the same check as a dry run. It refuses a
+  write only when `$wgNeoWikiEnforceValidation` is on, which 0.1.1 leaves off by default: tried on
+  a test wiki, 0.1.1 saved `not a url` as an `Equivalent` and reported the `invalid-url` error. So
+  the workbench's own dry run is the gate, and a wiki that takes its writes should turn the
+  setting on. The workbench dry-runs each change and writes only those with no violation on the
+  property it changes, warnings included: stricter than
+  NeoWiki, with NeoWiki's rules. What a record already lacked elsewhere does not stop a change, as
+  in NeoWiki. Writes outside the REST API (XML import, the raw JSON editor) are not checked by
+  NeoWiki, so records read from it can already be wanting.
+- **pydantic** for the wire format, in hand-written models in one module, so that a change of
+  NeoWiki's pre-1.0 API fails there; and for a per-record check built from a Schema when needed,
+  for the import's summary and early answers without a request per record. It does not replace
+  the dry run. No hand-written models of ECHOLOT's Schemas: they are wiki pages that T2.3 edits.
+- **The app talks to NeoWiki, not the runner.** The runner has no route out (M6.1), and import and
+  write-back are not per-record script work. A script never sees NeoWiki or the account.
+- **Each user's own account,** encrypted like the service keys, so each edit is the user's in the
+  page history. It never reaches the runner, the model or the logs, and the browser sees only the
+  user name.
+- **One Statement per write** (`PUT subject/{id}/statements/{property}`). Writing a whole Subject
+  replaces all its Statements, and one left out is deleted.
+- **Conflicts.** NeoWiki 0.1.1, the latest release, does not refuse a write that would overwrite
+  a newer edit; its main branch does (since 2026-11-24, for the next release). Until a release
+  has it, the workbench reads the Subject again right before each write and skips the row if the
+  property's value changed since the import; 0.1.1's answers carry no revision (a page's revision,
+  for links, comes from MediaWiki's action API). A small window stays between the read and the
+  write.
+- **Readable records** (owner, 2026-12-03, on seeing the first import): a record is plain text,
+  not JSON. Values of related Subjects on the same page get columns named by their path, several
+  values share a cell separated by "; ", a Subject on another page shows its label (read once per
+  import), and the bookkeeping the write-back needs (`_neowiki`) is left out of the file's columns.
+  Scripts get the same plain record; whoever needs a related Subject's structure splits on "; ".
+- **Records link to `Special:Subject`** (owner, the same day: "the way NeoWiki envisions it"). A
+  page's automatic infobox leaves out relations to Dependent Subjects unless a Layout names them,
+  so a Person's Name and Statement do not show there; `Special:Subject/<id>` shows the record in
+  full. The import's "NeoWiki record" column and the write-back report link there, in the address
+  form the wiki reports (`siteinfo`'s server and article path). The workbench changes no Layouts
+  and no page text.
+- **Risk.** NeoWiki's REST API is v0, and its documentation asks not to build on it yet. Everything
+  NeoWiki-specific stays in one module, tested against a fake and against 0.1.1, and few routes
+  are used. NeoWiki has no bulk write: a write-back is one request per Subject, paced.
+
+## 2026-12-03 Decisions are rules agreed in the conversation, not a review per row
+
+The owner, on seeing the run view's per-row review (M3.3): "i want all of this to be decided in
+the conversation. Because ultimately we will work on samples and then full runs on another
+prefect and those results will not be reviewed by a human."
+
+- **How a match is decided now.** The agent shows the user the candidates of a sample, proposes
+  a rule (for example: accept the top candidate when Wikidata calls it by the record's name and it
+  is a human), and records the agreed rule in the task notes. The script applies it to every
+  record and outputs the accepted value and why (`qid`, `why`; `services/echolot.md`, "Deciding by
+  an agreed rule", with a tested example). The sample is run again, the counts and examples are
+  talked through, and the rule adjusted until the user is content; the full run applies it
+  without anyone reviewing rows.
+- **Removed:** the per-row decision in the run view, the "decided" filter, the decision routes,
+  `run_decisions` (databases from before keep the table, unused) and the decision column of the
+  exports. The verdict filter stays: it is the script's own output.
+- **The NeoWiki write-back** takes its values from an output column (`column`, no `source`), the
+  template holding `{value}`; its approval card, with the preview's counts and examples, is the one
+  human step before a wiki changes.
+
+## 2026-12-03 What a record holds, and reading its linked records (M7.9)
+
+The owner, on hearing that the agent learned a Schema's properties only by asking, and not which
+of them it could write: yes to telling it, "and when we pull data from neowiki, we need to pull
+all related subjects or have a way defining what to pull".
+
+- **What ECHOLOT's records are made of.** A Person has 21 properties, 20 of them relations:
+  - its names, identifiers, birth, death, statements and occupations are parts of the record
+    (Subjects of dependent Schemas, on its page);
+  - its gender, nationality, type, groups, images and sources are links to records on other
+    pages, many of them vocabularies whose own value is a URI (Gender Types: `URL`).
+  The write-back sets a record's own values (url, text, select, date, number): for a Person,
+  `Equivalent` alone.
+- **The agent sees the whole shape** before it lists fields, proposes an import or proposes a
+  write-back. `neowiki_schemas` gives:
+  - each property with the column an import gives it;
+  - the parts, with their fields;
+  - every link, by its column path;
+  - each linked Schema's fields, once;
+  - what the write-back can set.
+  The workspace block repeats, for each imported file, what can be set and which links were read.
+  A shape that would not fit a tool's answer (24,000 characters) leaves out the descriptions, then
+  the linked Schemas' fields, and says so; ECHOLOT's largest is 18,055.
+- **Linked records are read one step away by default:** the user's "all related subjects",
+  bounded, so a linked record's own links show their labels. Reading them costs what reading their
+  labels did. NeoWiki 0.1.1 gives a Subject, what it points to, and what its parts point to in one
+  answer (`expand=relations`): each linked record is one request, and the labels of its own links
+  come with it. That answer is the revision the wiki publishes, since 0.1.1 does not combine
+  `expand=relations` with `latest`. The record's own Subjects are still read as stored now, which
+  the write-back compares against.
+- **Choosing what to read** is the import's `follow`, agreed with the user in the conversation
+  like the rest:
+  - links by their column path;
+  - "*" for every link one step away;
+  - a path through a linked record reads the links on its way, up to three links away;
+  - [] for labels only.
+  The browser offers "Read them too, one step away" or "Only their names". A chosen path no record
+  links through is reported.
+- **Not yet:**
+  - Records that point at the record are not read: NeoWiki 0.1.1's `referencingSubjects`, up to 50
+    per Subject.
+  - Nothing writes a part of a record (a new Identifier or Name) or a link (Gender). 0.1.1 has the
+    routes for both (`POST page/{id}/subjects`, a relation in `PUT …/statements/{property}`); they
+    wait for the owner's choice of what to write.
+- **Imports still run within the request.** Each record's page and each linked record is a
+  request, so an import of thousands of records with many distinct linked records takes minutes;
+  a background import is in the backlog.
+
+## 2026-12-03 Records as trees, and a mapping that writes any field (M7.10 to M7.13)
+
+The owner, after M7.9, on the write-back setting only a record's own values and on a flat table
+showing what is a tree: "in principle the agent can write to any field in neowiki", and tables
+should stay for CSVs and the like, "but for nested structures we need something better". Asked
+three questions, the owner answered:
+1. The record view replaces the table for NeoWiki's records, with chosen fields as the list's
+   columns: yes.
+2. What to write: "we need to write everything if necessary, we need some sort of mapping so that
+   the user can see the mapping and can propose changes".
+3. Creating records and removing values: "yes there should be no limits once the user approves
+   the mapping".
+
+- **NeoWiki 0.1.1 can write all of it** (checked in the release, not only on its main branch):
+  - `PUT subject/{id}/statements/{property}` sets any Statement, a link being a relation to
+    another Subject's ID;
+  - `POST page/{id}/subjects` adds a Subject to a page, a part;
+  - `PUT subject/{id}` and `POST subjects` write a record with its parts in one revision
+    (`dependentSubjects`, with IDs from `POST subject-ids`), the latter on a new page;
+  - `DELETE` removes a Statement or a Subject.
+  It finds records by name (`subject-labels`, per Schema), not by a value; its Cypher queries need
+  a wiki with Neo4j.
+- **Records are trees.** An import writes each record nested:
+  - its own values as plain text, several in one value separated by "; ", as before;
+  - its parts and its links as lists of nested records, each linked record with its `Label`;
+  - `_neowiki` on every Subject: its ID and Schema, and for the record and its parts the values
+    as read, which the write-back compares against.
+  Scripts get the tree: a JSON record is the object (7.1), so this replaces "Scripts get the same
+  plain record" of "Readable records" above. The file keeps the paths a record's values sit at,
+  the columns of the flat records before ("Birth · Location of Birth", "Gender · URL"): the agent
+  profiles and searches by them, and they name the fields in the record list, the mapping and
+  `follow`.
+- **The record view.** A file of nested records (NeoWiki's first, any nested JSON too) opens as a
+  list of its records, with the label and fields chosen by the user or the agent, and the selected
+  record as a tree: its own values, its parts folded, its links by name, a linked record read in
+  full opening in place. Tables stay for flat files and the run's outputs; a run over nested
+  records shows each record's label and the chosen fields.
+- **The mapping** says where values go in NeoWiki:
+  - one per workspace, beside the task notes and the script, kept in versions like the script;
+  - one row per field of the record, by its path;
+  - the value: a template over the run's output columns and the record's own fields
+    (`http://www.wikidata.org/entity/{qid}`), or fixed text;
+  - what happens when the field holds a value (keep, replace, add) and when the value is empty
+    (skip, remove);
+  - for a link, how its target is found (by name, or by one of its fields such as `Equivalent`)
+    and whether a missing one is created, with which values;
+  - for a part, its fields, and which of them pick an existing part (the Identifier whose Type is
+    VIAF).
+  The script works out the values by the agreed rules; the mapping says only where they go, so
+  each can be checked without reading the other. The user sees and edits it in the middle pane;
+  the agent drafts it from the Schema's shape and the script's outputs, and changes it when asked.
+- **Approving the mapping.** The write-back's card shows the mapping's version and what it would
+  do: per row, how many values it writes, finds already there, replaces, creates or removes, and
+  why it refuses others. Allowing it approves the mapping, and nothing else then limits what is
+  written. What stays: NeoWiki's dry run before each change, the check that nothing changed since
+  the import, each user's own account, an edit summary naming the run and the mapping's version,
+  and one Statement per write for Subjects that exist.
+- **Where a mapping writes:** the record, its parts and its links. A linked record's own values (a
+  Place's `Equivalent`) are written by importing its Schema: two Persons born in one Place could
+  otherwise ask for two different values.
+- **Costs.** Finding a linked record by one of its fields reads that Schema's records once per
+  write-back. Creating a record makes a page, so the bot password needs the grant for creating
+  pages.
+- **Order:** M7.10 the trees and the record view; M7.11 the mapping, and the write-back by it of
+  values anywhere in a record, removals included; M7.12 links; M7.13 parts. A CSV made into new
+  NeoWiki records by a mapping is in the backlog.
+
+## 2026-12-03 The mapping as built (M7.11)
+
+- **Contracts.** 7.8: `open_mapping` and `mapping_version`. 7.9: `mapping_read` and
+  `mapping_write`; `neowiki_preview_write_back` and `neowiki_write_back` take a mapping version
+  in place of property, column and template, and the browser's routes the same
+  (`/neowiki/mappings`, `{mapping_version}`). The write-back by property, column and template is
+  gone: a mapping with one row does what it did.
+- **A row's field** is resolved against the Schema and its parts' Schemas. A part named like its
+  one field is that field, as the record view shows it: a Person's "Name" is its Name part's
+  name. A path through a link is refused (see "Where a mapping writes" above). Until M7.12 and
+  M7.13 a row on a link or a whole part is refused with what comes when.
+- **Outcomes** name what a change does: to write (the field was empty), to replace, to add, to
+  remove; once written, written, replaced, added, removed. Already so, holding another value
+  (kept), no value, not in the record, changed since the import, refused and failed as before.
+- **The import is the snapshot.** The preview judges every change from the import, with the
+  Schemas the import read. The write reads again each Subject it would change, with NeoWiki's
+  Schemas as they are then; what was already so at the import is not read again, so a change
+  made in NeoWiki since then is not undone by a write-back from an older import: import again.
+- **Removing** a value is NeoWiki's `DELETE …/statements/{property}`. NeoWiki's rules still
+  apply to it: removing a required value is refused (a `required` warning), as any change with a
+  violation on its field is.
+
+## 2026-12-03 Links by the mapping, as built (M7.12)
+
+- **A link's row** names the record it points to by its value: its name (NeoWiki's label
+  search, exact and case-blind; two records of one name are not guessed between, the change is
+  refused) or one of its fields (`find_by`, e.g. `Equivalent`: that Schema's records are read
+  once per preview or write-back). `if_none: create` makes a missing record on a page of its
+  own, titled by its name (`create` holds its values, "Label" required when it is found by a
+  field), once however many records ask for it. `target` says which Schema when a link can
+  point to several. A new link has no relation ID: NeoWiki makes one; kept links keep theirs.
+- **The preview asks NeoWiki** which records the values name, with the user's account: the only
+  requests a preview makes. It counts a record to create once; the records after it link to it,
+  as they will when written.
+- **Live comparison by record.** Before writing a link, the write compares the records NeoWiki
+  links to now with those it would link to, so that a second write-back from the same import
+  finds them already there.
+- **The import keeps the linked Schemas** (29 for a Person on the test wiki) with the file, for
+  the mapping's rows to be checked without asking NeoWiki.
+
+## 2026-12-03 Parts by the mapping, as built (M7.13)
+
+- **NeoWiki's rules for parts** (0.1.1): exactly one relation points at a part, from its host on
+  the same page; a part is written together with its host; a part nothing points to is removed.
+  So a new part is written with its record in one revision (`PUT subject/{id}` with the
+  record's label and every Statement as NeoWiki has it right before, the new relation, and
+  `dependentSubjects`, its ID from `POST subject-ids`), after NeoWiki's dry run for a new Subject
+  (`POST subject/validate`). A part is removed by dropping the relation to it. A changed part is
+  written one Statement at a time, as any Subject.
+- **A part's row** gives the part's fields (`fields`: values, and links named by the linked
+  record's name) and the fields that pick the part the record has (`match`). Picked, the part is
+  updated (keep, replace); none picked, a part is added; several picked, the change is refused;
+  values empty but the match, the picked part is removed (`if_empty: remove`). `add` with no
+  match adds a part unless one with the same values is there.
+- **A part on the way.** A value or a link for a part the record lacks (a Birth's place) adds
+  the part with it; values for one missing part in one record go into one new part. Only the
+  last part on the way is added: a record without a Birth gets one for its place, not a Birth
+  and a Timespan.
+- **A second write-back from the same import** finds the parts the first added: before calling
+  a change a conflict, the write looks at what NeoWiki has now (the parts, the links, the
+  values) and calls it already so when it is.
+- **A part named like its one field** (a Person's Name, an Identifier) is that field in a value
+  row, and the whole part in a row with `fields`; the mapping's editor lists both.
+

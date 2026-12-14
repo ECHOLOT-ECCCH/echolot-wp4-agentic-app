@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     run_stall_minutes: float = 30.0
     run_max_hours: float = 24.0
 
+    # NeoWiki, the ECHOLOT core (docs/PLAN.md 12h): the folder of its api.php and rest.php, such
+    # as https://wiki.example.org/w. Unset: no import from NeoWiki and no write-back.
+    neowiki_url: str | None = None
+
     log_level: str = "INFO"
     log_json: bool = False
     # the API's documentation pages, /api/docs and /api/openapi.json, which answer without a

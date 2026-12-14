@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { CellValue } from '@/features/preview/CellValue'
-import { cellTitle, decisionOptions, isCandidateList } from '@/lib/cells'
+import { cellTitle, isCandidateList } from '@/lib/cells'
 
 const matches = [
   {
@@ -105,56 +105,5 @@ describe('CellValue', () => {
     expect(screen.getByText('rule_based')).toBeInTheDocument()
     expect(screen.getByText('wikifier')).toBeInTheDocument()
     expect(cellTitle(mixed).split('\n')[0]).toBe('1. Q1 A (rule_based score 0.97)')
-  })
-
-  it('offers each QID once across the algorithms, with who proposed it', () => {
-    const wikifier = [
-      {
-        url: 'http://en.wikipedia.org/wiki/A',
-        wikidata_item_id: 'Q1',
-        title: 'A',
-        score: 0.98,
-        algorithm: 'wikifier',
-      },
-      {
-        url: 'http://en.wikipedia.org/wiki/N',
-        wikidata_item_id: null,
-        title: 'N',
-        score: 0.5,
-        algorithm: 'wikifier',
-      },
-    ]
-    const llm = [
-      {
-        url: 'http://www.wikidata.org/entity/Q1',
-        wikidata_item_id: 'Q1',
-        title: 'A',
-        score: 1,
-        algorithm: 'llm_based',
-      },
-    ]
-    const rules = [
-      {
-        url: 'http://vocab.getty.edu/ulan/500000000',
-        wikidata_item_id: null,
-        title: 'U',
-        score: 0.95,
-        algorithm: 'rule_based',
-      },
-      {
-        url: 'http://www.wikidata.org/entity/Q2',
-        wikidata_item_id: 'Q2',
-        title: 'B',
-        score: 0.95,
-        algorithm: 'rule_based',
-      },
-    ]
-    expect(decisionOptions([wikifier, llm, [], undefined, rules])).toEqual([
-      { qid: 'Q1', title: 'A', notes: ['wikifier 0.98', 'llm_based selected'] },
-      { qid: 'Q2', title: 'B', notes: ['rule_based 0.95'] },
-    ])
-    expect(decisionOptions([[{ wikidata_item_id: 'Q3', title: 'C', score: 0.5 }]])).toEqual([
-      { qid: 'Q3', title: 'C', notes: ['0.50'] },
-    ])
   })
 })

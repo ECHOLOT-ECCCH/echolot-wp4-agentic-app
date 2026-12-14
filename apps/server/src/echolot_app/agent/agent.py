@@ -15,11 +15,14 @@ from sqlalchemy import select
 from echolot_app.agent.deps import AgentDeps
 from echolot_app.agent.tools.dev import dev_toolset
 from echolot_app.agent.tools.files import files_toolset
+from echolot_app.agent.tools.neowiki import neowiki_toolset
 from echolot_app.agent.tools.runs import runs_toolset
 from echolot_app.agent.tools.scripts import scripts_toolset
 from echolot_app.agent.tools.services import services_toolset
 from echolot_app.agent.tools.task import task_toolset
-from echolot_app.db import File, FileKind, Workspace
+from echolot_app.db import File, FileKind, NeoWikiAccount, Workspace
+from echolot_app.neowiki.mapping import get_mapping
+from echolot_app.neowiki.shape import follow_text
 from echolot_app.runs.poller import duration
 from echolot_app.scripts import latest_script
 from echolot_app.service_keys import SERVICE_KEYS, key_status
@@ -47,7 +50,15 @@ async def workspace_block(deps: AgentDeps) -> str:
     async with deps.session() as db:
         workspace = await db.get(Workspace, deps.workspace.id)
         script = await latest_script(db, deps.workspace.id)
+        mapping = await get_mapping(db, deps.workspace.id)
         has_key = await key_status(db, workspace.owner_id if workspace else None)
+        neowiki_account = (
+            await db.scalar(
+                select(NeoWikiAccount.id).where(NeoWikiAccount.user_id == workspace.owner_id)
+            )
+            if workspace and deps.settings.neowiki_url
+            else None
+        )
         files = (
             (
                 await db.execute(
@@ -65,9 +76,28 @@ async def workspace_block(deps: AgentDeps) -> str:
         for f in files:
             count = f.meta.get("record_count")
             detail = f"{count:,} records" if isinstance(count, int) else "no records"
+            origin = f.meta.get("neowiki")
+            if origin:
+                detail += f", from NeoWiki's Schema {origin.get('schema')}"
             lines.append(f"  - {f.name} ({detail}), file_id {f.id}")
+            if origin:
+                trees = "" if origin.get("records") == "tree" else " (flat: import it again)"
+                lines.append(
+                    f"    NeoWiki records as trees{trees}; linked records read in full: "
+                    + follow_text(origin.get("follow"))
+                )
     else:
         lines.append("- No input files yet.")
+    if deps.settings.neowiki_url:
+        if mapping is None:
+            lines.append("- NeoWiki mapping (where a write-back puts values): none yet")
+        else:
+            by = "you" if mapping.author == "agent" else "the user"
+            fields = ", ".join(str(r.get("field")) for r in mapping.rows)
+            lines.append(
+                f"- NeoWiki mapping: version {mapping.version} for {mapping.schema_name}, by {by}; "
+                f"fields: {fields}"
+            )
     if script is None:
         lines.append("- Script: none yet")
     else:
@@ -81,6 +111,11 @@ async def workspace_block(deps: AgentDeps) -> str:
             for name, kind in SERVICE_KEYS.items()
         )
     )
+    if deps.settings.neowiki_url:
+        account = "added" if neowiki_account else "missing (Settings → Keys)"
+        lines.append(
+            f"- NeoWiki: {deps.settings.neowiki_url}; the user's bot password there: {account}"
+        )
     task = workspace.task_md.strip() if workspace else ""
     if not task:
         lines.append("- Task notes: not written yet")
@@ -120,6 +155,8 @@ def toolsets_for(*, dev_tools: bool = False) -> list[AbstractToolset[AgentDeps]]
         services_toolset.filtered(_not_gated_for_canned_model),
         scripts_toolset,
         runs_toolset.filtered(_not_gated_for_canned_model),
+        # the canned test model would call them with made-up arguments on every turn
+        neowiki_toolset.filtered(lambda ctx, _tool: not isinstance(ctx.model, TestModel)),
     ]
     if dev_tools:
         toolsets.append(dev_toolset)

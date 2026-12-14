@@ -89,7 +89,7 @@ def test_the_shipped_docs_parse() -> None:
     docs = load_service_docs(SERVICES)
     assert "echolot" in docs
     assert docs["echolot"].description.startswith("Proposes Wikidata items")
-    assert len(example_scripts(docs["echolot"].body)) == 4
+    assert len(example_scripts(docs["echolot"].body)) == 5
 
 
 def test_the_echolot_example_script_works() -> None:
@@ -140,8 +140,61 @@ def test_the_echolot_example_script_works() -> None:
     assert lines[0]["matches"][0]["score"] == 1.0  # kept in the list, shown as "selected"
 
 
-def test_the_echolot_comparison_script_works() -> None:
+def test_the_rule_deciding_script_works() -> None:
+    """Deciding by an agreed rule: the script accepts the top candidate only when Wikidata calls
+    it by the record's name and it is a human, and says why for every record."""
     code = example_scripts(load_service_docs(SERVICES)["echolot"].body)[1]
+    assert check_script(code).services == ["echolot"]
+    records = [
+        {"uri": "u0", "name": "Pablo Picasso"},
+        {"uri": "u1", "name": "Rafael Ruiz Balerdi"},
+        {"uri": "u2", "name": "Guernica"},
+        {"uri": "u3", "name": "Aurelio Arteta"},
+    ]
+    candidates = {"Pablo Picasso": "Q5593", "Rafael Ruiz Balerdi": "Q2", "Guernica": "Q175036"}
+    items = {
+        "Q5593": ("Pablo Picasso", "Q5"),
+        "Q2": ("Leonardo Balerdi", "Q5"),
+        "Q175036": ("Guernica", "Q3305213"),
+    }
+
+    def reply(entity: dict[str, Any], algorithm: str) -> list[dict[str, Any]]:
+        qid = candidates.get(entity["name"])
+        if qid is None:
+            return []
+        url = f"http://www.wikidata.org/entity/{qid}"
+        return [{"url": url, "wikidata_item_id": qid, "title": entity["name"], "score": 1.0}]
+
+    def statements(body: dict[str, Any]) -> dict[str, Any]:
+        found = []
+        for qid in body["ids"]:
+            label, kind = items[qid]
+            value = {"text": kind, "rank": "normal", "id": kind, "label": kind}
+            p31 = {"property": "P31", "label": "instance of", "datatype": "wikibase-item"}
+            found.append(
+                {
+                    "requested": qid,
+                    "found": True,
+                    "id": qid,
+                    "label": label,
+                    "statements": [{**p31, "count": 1, "values": [value]}],
+                }
+            )
+        return {"lang": "en", "summary": False, "items": found}
+
+    summary, lines, _ = run_script(code, records, reply=reply, statements=statements)
+
+    assert summary == {**summary, "total": 4, "ok": 4}
+    assert [(line["qid"], line["why"]) for line in lines] == [
+        ("Q5593", "the name matches and it is a human"),
+        (None, "Wikidata calls Q2 'Leonardo Balerdi'"),
+        (None, "Q175036 is not a human"),
+        (None, "no candidate"),
+    ]
+
+
+def test_the_echolot_comparison_script_works() -> None:
+    code = example_scripts(load_service_docs(SERVICES)["echolot"].body)[2]
     assert check_script(code).services == ["echolot"]
     found = {
         ("Ana", "wikifier"): "Q1",
@@ -255,7 +308,7 @@ def fake_statements(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_the_wikidata_exploring_script_works() -> None:
-    code = example_scripts(load_service_docs(SERVICES)["echolot"].body)[2]
+    code = example_scripts(load_service_docs(SERVICES)["echolot"].body)[3]
     assert check_script(code).services == ["echolot"]
     records = [
         {"wikidata": "http://www.wikidata.org/entity/Q5593"},
@@ -282,7 +335,7 @@ def test_the_wikidata_exploring_script_works() -> None:
 
 
 def test_the_wikidata_extracting_script_works() -> None:
-    code = example_scripts(load_service_docs(SERVICES)["echolot"].body)[3]
+    code = example_scripts(load_service_docs(SERVICES)["echolot"].body)[4]
     assert check_script(code).services == ["echolot"]
     records = [
         {"wikidata": "http://www.wikidata.org/entity/Q5593"},

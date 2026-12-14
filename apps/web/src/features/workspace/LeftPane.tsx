@@ -1,14 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeftIcon, FileCode2Icon, NotebookPenIcon } from 'lucide-react'
+import { ArrowLeftIcon, FileCode2Icon, NotebookPenIcon, WaypointsIcon } from 'lucide-react'
 import { useCallback } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { FileList } from '@/features/files/FileList'
+import { NeoWikiImport } from '@/features/files/NeoWikiImport'
 import { UploadDropzone } from '@/features/files/UploadDropzone'
 import { RunList } from '@/features/runs/RunList'
-import { keys, useFiles, useRuns, useScripts } from '@/lib/queries'
+import { keys, useFiles, useMappings, useNeoWiki, useRuns, useScripts } from '@/lib/queries'
 import type { Workspace } from '@/lib/types'
 import { usePreview } from '@/lib/uiActions'
 
@@ -26,6 +27,9 @@ export function LeftPane({ workspace }: { workspace: Workspace }) {
   const scripts = useScripts(workspace.id)
   const runs = useRuns(workspace.id)
   const latest = scripts.data?.[0]
+  const neowiki = useNeoWiki()
+  const mappings = useMappings(workspace.id)
+  const mapping = mappings.data?.[0]
   const queryClient = useQueryClient()
   const target = usePreview((s) => s.target)
   const open = usePreview((s) => s.open)
@@ -56,6 +60,7 @@ export function LeftPane({ workspace }: { workspace: Workspace }) {
         <section className="flex flex-col gap-2">
           <SectionTitle>Files</SectionTitle>
           <UploadDropzone workspaceId={workspace.id} onUploaded={refresh} />
+          <NeoWikiImport workspaceId={workspace.id} />
           {files.isPending && <p className="text-muted-foreground text-xs">Loading files…</p>}
           {files.data && <FileList workspaceId={workspace.id} files={files.data} />}
         </section>
@@ -85,6 +90,23 @@ export function LeftPane({ workspace }: { workspace: Workspace }) {
               {latest ? `v${latest.version}` : 'none yet'}
             </span>
           </button>
+          {(neowiki.data?.enabled || mapping) && (
+            <button
+              type="button"
+              onClick={() => open({ kind: 'mapping' })}
+              className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+                target.kind === 'mapping'
+                  ? 'bg-accent text-accent-foreground'
+                  : 'hover:bg-accent/60'
+              }`}
+            >
+              <WaypointsIcon className="text-muted-foreground size-4" />
+              Mapping
+              <span className="text-muted-foreground ml-auto text-xs">
+                {mapping ? `v${mapping.version}` : 'none yet'}
+              </span>
+            </button>
+          )}
         </section>
 
         <section className="flex flex-col gap-1">

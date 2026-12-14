@@ -215,6 +215,20 @@ class ServiceKey(IdMixin, TimestampMixin, Base):
     last_used_at: Mapped[datetime | None] = mapped_column()
 
 
+class NeoWikiAccount(IdMixin, TimestampMixin, Base):
+    """A user's own NeoWiki bot password (docs/PLAN.md M7.2), the password encrypted at rest.
+    Only the app uses it, to read from and write to NeoWiki for this user: it never reaches the
+    runner, the model or the logs, and the browser sees only the user name."""
+
+    __tablename__ = "neowiki_accounts"
+    __table_args__ = (UniqueConstraint("user_id"),)
+
+    user_id: Mapped[uuid.UUID] = _fk("users.id")
+    username: Mapped[str] = mapped_column(String(255))  # a bot password's "Name@bot"
+    encrypted_password: Mapped[str] = mapped_column(Text)
+    last_used_at: Mapped[datetime | None] = mapped_column()
+
+
 class Workspace(IdMixin, TimestampMixin, Base):
     __tablename__ = "workspaces"
 
@@ -278,15 +292,39 @@ class Run(IdMixin, CreatedAtMixin, Base):
     keys_sent_at: Mapped[datetime | None] = mapped_column()  # the runner fetches them once (7.3)
 
 
-class RunDecision(Base):
-    __tablename__ = "run_decisions"
+class NeoWikiMapping(IdMixin, CreatedAtMixin, Base):
+    """Where a write-back puts values in NeoWiki (docs/PLAN.md M7.11): one version of the
+    workspace's mapping, one row per field of the record (``neowiki.mapping.MappingRow``)."""
 
-    run_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
-    )
-    row: Mapped[int] = mapped_column(Integer, primary_key=True)
-    value: Mapped[dict[str, Any]] = mapped_column(default=dict)
-    decided_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+    __tablename__ = "neowiki_mappings"
+    __table_args__ = (UniqueConstraint("workspace_id", "version"),)
+
+    workspace_id: Mapped[uuid.UUID] = _fk("workspaces.id")
+    version: Mapped[int] = mapped_column(Integer)
+    schema_name: Mapped[str] = mapped_column(String(255))
+    rows: Mapped[list[Any]] = mapped_column(default=list)
+    note: Mapped[str | None] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(16))
+
+
+class NeoWikiWriteback(IdMixin, CreatedAtMixin, Base):
+    """A run's values written to NeoWiki (docs/PLAN.md M7.5, M7.11) by a version of the
+    mapping, one Statement per write, under the account of the user who started it. ``mapping``
+    is that version as it was used; ``counts`` holds the changes per outcome."""
+
+    __tablename__ = "neowiki_writebacks"
+
+    workspace_id: Mapped[uuid.UUID] = _fk("workspaces.id")
+    run_id: Mapped[uuid.UUID] = _fk("runs.id")
+    user_id: Mapped[uuid.UUID | None] = _fk("users.id", nullable=True, ondelete="SET NULL")
+    mapping: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running | done | failed
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    done: Mapped[int] = mapped_column(Integer, default=0)
+    counts: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    report_file_id: Mapped[uuid.UUID | None] = _fk("files.id", nullable=True, ondelete="SET NULL")
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column()
 
 
 class ServiceCall(IdMixin, CreatedAtMixin, Base):

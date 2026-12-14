@@ -5,17 +5,18 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Pager } from '@/features/preview/RecordsTable'
+import { NeoWikiWriteBack } from '@/features/runs/NeoWikiWriteBack'
 import { RunStatusBadge } from '@/features/runs/RunStatusBadge'
 import { ApiError } from '@/lib/api'
 import { CellValue } from '@/features/preview/CellValue'
-import { cellTitle, decisionOptions, isCandidateList } from '@/lib/cells'
+import { cellTitle } from '@/lib/cells'
 import { formatDate } from '@/lib/format'
 import { PAGE_SIZE, pageStart } from '@/lib/paging'
 import {
   type RowsFilter,
   runExportUrl,
   useCancelRun,
-  useDecide,
+  useFiles,
   useRetryFailed,
   useRun,
   useRunRows,
@@ -24,13 +25,10 @@ import { isTerminal, type RunRecord, type RunRow } from '@/lib/types'
 import { usePreview } from '@/lib/uiActions'
 
 const VERDICTS = ['agree', 'conflict', 'new', 'none']
-const NONE_OF_THESE = '__none__'
 
 /** The results filter: a select value and the query it stands for. */
 function filterFor(value: string): RowsFilter {
   if (value === 'ok' || value === 'error') return { status: value }
-  if (value === 'decided') return { decided: true }
-  if (value === 'undecided') return { decided: false }
   if (value.startsWith('verdict:')) return { field: 'verdict', equals: value.slice(8) }
   return {}
 }
@@ -52,11 +50,11 @@ export function RunView({
   row?: number
 }) {
   const run = useRun(workspaceId, runId)
+  const files = useFiles(workspaceId)
   const cancel = useCancelRun(workspaceId)
   const retry = useRetryFailed(workspaceId)
   const open = usePreview((s) => s.open)
   const [filter, setFilter] = useState('')
-  const decide = useDecide(workspaceId, runId)
   const [paging, setPaging] = useState({ row, offset: row === undefined ? 0 : pageStart(row) })
   if (paging.row !== row) {
     setPaging({ row, offset: row === undefined ? paging.offset : pageStart(row) })
@@ -71,6 +69,8 @@ export function RunView({
   const done = data.progress.done ?? 0
   const errors = data.counts.error ?? data.progress.error ?? 0
   const finished = isTerminal(data.status)
+  // a run over records imported from NeoWiki can write its values back
+  const neowiki = files.data?.find((f) => f.id === data.input_file_id)?.meta.neowiki
   const onError = (error: Error) =>
     toast.error(error instanceof ApiError ? error.detail : error.message)
 
@@ -157,6 +157,9 @@ export function RunView({
         )}
         {data.error && <p className="text-destructive">{data.error}</p>}
       </div>
+      {neowiki && data.result_file_id && (
+        <NeoWikiWriteBack workspaceId={workspaceId} run={data} origin={neowiki} />
+      )}
       {data.result_file_id ? (
         <>
           <div className="flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs">
@@ -172,8 +175,6 @@ export function RunView({
               <option value="">all results</option>
               <option value="ok">ok only</option>
               <option value="error">errors only</option>
-              <option value="undecided">not decided yet</option>
-              <option value="decided">decided</option>
               {rows.data?.output_columns.includes('verdict') &&
                 VERDICTS.map((v) => (
                   <option key={v} value={`verdict:${v}`}>
@@ -194,7 +195,6 @@ export function RunView({
               rows={rows.data?.rows ?? []}
               selectedRow={row}
               onSelect={(r) => open({ kind: 'run', runId: data.id, row: r })}
-              onDecide={(r, qid) => decide.mutate({ row: r, qid }, { onError })}
             />
           </div>
         </>
@@ -207,79 +207,28 @@ export function RunView({
   )
 }
 
-/** The output columns holding reconciliation candidates: usually "matches", or one column per
- * algorithm when a script compares them. */
-function candidateColumns(outputColumns: string[], rows: RunRow[]): string[] {
-  const found = outputColumns.filter((c) => rows.some((r) => isCandidateList(r.output[c])))
-  if (found.length) return found
-  return outputColumns.includes('matches') ? ['matches'] : []
-}
-
-/** A reviewer's choice for one row: one of its candidates, "none of these", or undecided. */
-function DecisionSelect({
-  row,
-  candidates,
-  onDecide,
-}: {
-  row: RunRow
-  candidates: unknown[]
-  onDecide: (row: number, qid: string | null | undefined) => void
-}) {
-  const options = decisionOptions(candidates)
-  const current = !row.decision ? '' : row.decision.qid === null ? NONE_OF_THESE : row.decision.qid
-  const known =
-    current === '' || current === NONE_OF_THESE || options.some((o) => o.qid === current)
-  return (
-    <select
-      aria-label={`Decision for row ${row.row}`}
-      className={`bg-background h-6 w-56 rounded-md border px-1 ${current ? 'border-emerald-400' : ''}`}
-      value={current}
-      onClick={(e) => e.stopPropagation()}
-      onChange={(e) => {
-        const value = e.target.value
-        onDecide(row.row, value === '' ? undefined : value === NONE_OF_THESE ? null : value)
-      }}
-    >
-      <option value="">—</option>
-      {options.map((o, i) => (
-        <option key={o.qid} value={o.qid}>
-          {i + 1}. {o.qid} {o.title}
-          {o.notes.length ? ` (${o.notes.join(', ')})` : ''}
-        </option>
-      ))}
-      {!known && <option value={current}>{current}</option>}
-      <option value={NONE_OF_THESE}>none of these</option>
-    </select>
-  )
-}
-
-/** Results first (status, decision, outputs, error), then the input record, muted. */
+/** Results first (status, outputs, error), then the input record, muted. Candidate lists show
+ *  in the order the script ranked them. */
 function RunRowsTable({
   inputColumns,
   outputColumns,
   rows,
   selectedRow,
   onSelect,
-  onDecide,
 }: {
   inputColumns: string[]
   outputColumns: string[]
   rows: RunRow[]
   selectedRow?: number
   onSelect: (row: number) => void
-  onDecide: (row: number, qid: string | null | undefined) => void
 }) {
   const cell = 'max-w-96 truncate border-b px-2 py-1'
-  const candidates = candidateColumns(outputColumns, rows)
   return (
     <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
       <thead className="bg-background sticky top-0 z-10">
         <tr>
           <th className="text-muted-foreground border-b px-2 py-1.5 text-right font-medium">#</th>
           <th className="border-b px-2 py-1.5 text-left font-medium">status</th>
-          {candidates.length > 0 && (
-            <th className="border-b px-2 py-1.5 text-left font-medium">decision</th>
-          )}
           {outputColumns.map((c) => (
             <th key={`out-${c}`} className="border-b px-2 py-1.5 text-left font-medium">
               {c}
@@ -313,17 +262,6 @@ function RunRowsTable({
             <td className={`border-b px-2 py-1 ${r.status === 'error' ? 'text-destructive' : ''}`}>
               {r.status}
             </td>
-            {candidates.length > 0 && (
-              <td className="border-b px-2 py-1">
-                {r.status === 'ok' && (
-                  <DecisionSelect
-                    row={r}
-                    candidates={candidates.map((c) => r.output[c])}
-                    onDecide={onDecide}
-                  />
-                )}
-              </td>
-            )}
             {outputColumns.map((c) => (
               <td key={`out-${c}`} className={cell} title={cellTitle(r.output[c])}>
                 <CellValue value={r.output[c]} />
