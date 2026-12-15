@@ -84,7 +84,6 @@ export interface SetupQuestions {
   answered: number
   next: string | null
   next_what: string | null
-  number: number | null
 }
 
 export interface AnnotationState {

@@ -213,7 +213,7 @@ async def test_from_survey_to_a_full_run(
     # every question of the script is asked; one draft fills in as the user answers
     asked = await call_tool(deps, "annotation_setup", {"setup": {}})
     assert asked["summary"] == (
-        "Setup version 1 (a draft): 0 of 8 answered; ask question 1 of 8: Where the pages are read"
+        "Setup version 1 (a draft): 0 of 8 answered; the next question: Where the pages are read"
     )
     view = asked["data"]["questions"]
     assert [r["topic"] for r in view["rows"]] == [
@@ -229,7 +229,7 @@ async def test_from_survey_to_a_full_run(
     assert [r["state"] for r in view["rows"]][:2] == ["asking", "to ask"]
     answered = ["model", "positions", "tables", "figures"]
     step = await call_tool(deps, "annotation_setup", {"setup": {}, "answered": answered})
-    assert step["summary"].endswith("4 of 8 answered; ask question 5 of 8: Names")
+    assert step["summary"].endswith("4 of 8 answered; the next question: Names")
     saved = await call_tool(
         deps,
         "annotation_setup",

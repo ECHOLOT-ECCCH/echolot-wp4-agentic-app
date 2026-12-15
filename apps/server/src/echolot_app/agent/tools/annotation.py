@@ -168,7 +168,7 @@ async def annotation_setup(
     if view["next"]:
         summary = (
             f"Setup version {row.version} ({kind}): {view['answered']} of {view['questions']} "
-            f"answered; ask question {view['number']} of {view['questions']}: {view['next_what']}"
+            f"answered; the next question: {view['next_what']}"
         )
     else:
         summary = (

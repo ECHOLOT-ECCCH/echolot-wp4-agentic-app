@@ -1241,7 +1241,9 @@ module can take over the reading later (M10.1; DECISIONS 2026-12-14, second entr
   `instructions` (anything else; what the survey noticed beyond the questions is offered here).
   `annotation_setup` saves the setup with the questions answered (`annotation_setups.progress`;
   a draft is changed in place) and names the next question; the agree card shows the setup
-  folded. Still to do: acceptance with a real model, the prompt refined on real pages.)
+  folded. Then (2026-12-15): asked naturally, without numbers, and kept apart from what the agent
+  saw: after the survey one message gives what the pages show and what the agent suggests, with
+  reasons; each question then offers the suggestion if there was one, otherwise the usual. Still to do: acceptance with a real model, the prompt refined on real pages.)
 - [ ] M10.5 Results as workspace files: `records`, `mentions` and `entities` as records (trees for
   an entity's mentions), ready for reconciliation with ECHOLOT and the NeoWiki write-back by a
   mapping; the IIIF manifest and annotations downloadable.

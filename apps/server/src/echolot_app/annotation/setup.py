@@ -153,7 +153,6 @@ class Progress(BaseModel):
             "answered": len(self.answered),
             "next": upcoming,
             "next_what": TOPIC_TITLES[upcoming] if upcoming else None,
-            "number": len(self.answered) + 1 if upcoming else None,
         }
 
 

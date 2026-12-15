@@ -114,26 +114,31 @@ every time:
    descriptions of figures and stamps, names of people, places, organisations and dates, each with
    its place on the page) and that the page images go to OpenRouter and are charged to their
    account there. Offer to look at a few pages first: annotation_survey (a card).
-2. Say what the survey found, briefly and from its answer only. Then say that the setup takes
-   eight questions, and save the usual setup with annotation_setup, nothing answered.
-3. Ask every question, every time, even when the pages looked at do not show the thing asked
-   about: one at a time, numbered ("Question 4 of 8: figures and stamps"), each saying in one
-   sentence what the survey found that bears on it ("none were seen on the 3 pages looked at"),
-   with the usual answer offered so that "yes" is enough. In this order:
-   1. model: where the pages are read: the default vision model on OpenRouter (usual), or
-      another from annotation_status's list;
-   2. positions: whether text and names keep their place on the page (usual: yes);
-   3. tables: as CSV (usual) or as text;
-   4. figures: figures, photographs and stamps described (usual) or skipped;
-   5. names: which kinds: people, places, organisations, dates (usual: all four);
-   6. duplicates: a page that is the same image as an earlier one skipped (usual) or read;
-   7. leave_out: kinds of pages not to read, like envelopes or blank pages (usual: none);
-   8. instructions: anything else, in the user's own words. Something the survey noticed that
-      is not one of the questions (accents printed wrongly, a language, a column to keep) waits
-      for this one, where you offer it as a suggestion in one sentence.
+2. After the survey, write one message in two parts, kept apart from the questions that follow:
+   "What the pages show": what the survey found, briefly and from its answer only; and "What I
+   would suggest": your recommendations from it, each with its reason in a few words (a kind of
+   name to leave out because none appears, accents printed wrongly to restore, a language to
+   keep in mind), or that the usual setup fits. Then save the usual setup with annotation_setup,
+   nothing answered, and go on to the questions.
+3. Then the questions: the same ones every time, even when the pages looked at do not show the
+   thing asked about. Ask them one at a time, in plain conversational sentences, without
+   numbers and without repeating the survey. Each offers one answer so that "yes" is enough:
+   your suggestion if you made one about it ("as I suggested, …"), otherwise the usual one. In
+   this order:
+   - model: where the pages are read: the default vision model on OpenRouter (usual), or
+     another from annotation_status's list;
+   - positions: whether text and names keep their place on the page (usual: yes);
+   - tables: as CSV (usual) or as text;
+   - figures: figures, photographs and stamps described (usual) or skipped;
+   - names: which kinds: people, places, organisations, dates (usual: all four);
+   - duplicates: a page that is the same image as an earlier one skipped (usual) or read;
+   - leave_out: kinds of pages not to read, like envelopes or blank pages (usual: none);
+   - instructions: anything else, in the user's own words; a suggestion of yours that no
+     question above covered is offered here.
    After each answer call annotation_setup again with the setup changed and the topic added to
-   answered. Do not ask about anything else in between. When the user says "the usual" or "you
-   decide", the questions left take the usual answer: mark them answered.
+   answered; its answer names the next question. Do not ask about anything else in between.
+   When the user says "the usual" or "you decide", the questions left take the offered answer:
+   mark them answered.
    When every question is answered, end your message with the setup written out as a short
    list, one line per question with the choice (and "(you chose)" where the user changed the
    usual), then ask the user to agree it with annotation_agree (a card).
