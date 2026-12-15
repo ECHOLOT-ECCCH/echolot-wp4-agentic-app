@@ -23,16 +23,17 @@ NameKind = Literal["person", "place", "organization", "date"]
 Topic = Literal[
     "leave_out", "tables", "figures", "names", "duplicates", "positions", "model", "instructions"
 ]
-# The setup's questions in the order they are asked (PLAN M10.4); the last one takes anything
+# The setup's questions, every one asked every time and in this order, the order of
+# echolot-annotate's setup screen (PLAN M10.4, the owner 2026-12-15); the last one takes anything
 # else in the user's words.
 TOPICS: tuple[Topic, ...] = (
-    "leave_out",
+    "model",
+    "positions",
     "tables",
     "figures",
     "names",
     "duplicates",
-    "positions",
-    "model",
+    "leave_out",
     "instructions",
 )
 NAME_KINDS: tuple[NameKind, ...] = ("person", "place", "organization", "date")
@@ -117,57 +118,42 @@ TOPIC_TITLES: dict[Topic, str] = {
     "names": "Names",
     "duplicates": "Duplicate pages",
     "positions": "Positions on the page",
-    "model": "Model",
+    "model": "Where the pages are read",
     "instructions": "Anything else",
 }
 
 
 class Progress(BaseModel):
-    """Where the setup's questions stand: the ones the agent asks (only those the pages call
-    for), the ones the user has answered, and why the others are not asked."""
+    """Where the setup's questions stand: every topic is asked, in the order of ``TOPICS``;
+    ``answered`` holds those the user has answered."""
 
-    questions: list[Topic] = Field(default_factory=list)
     answered: list[Topic] = Field(default_factory=list)
-    not_needed: dict[Topic, str] = Field(default_factory=dict)
 
-    @field_validator("questions", "answered")
+    @field_validator("answered")
     @classmethod
     def _in_order(cls, value: list[Topic]) -> list[Topic]:
         return [t for t in TOPICS if t in value]
 
-    @field_validator("not_needed")
-    @classmethod
-    def _short(cls, value: dict[Topic, str]) -> dict[Topic, str]:
-        return {t: why.strip()[:160] for t, why in value.items()}
-
     def next(self) -> Topic | None:
-        return next((t for t in self.questions if t not in self.answered), None)
+        return next((t for t in TOPICS if t not in self.answered), None)
 
     def view(self, setup: Setup, default_model: str) -> dict[str, Any]:
-        """The setup's rows, each with how it was settled, and the question asked next."""
+        """The setup's rows, each with whether it is answered, and the question asked next."""
         upcoming = self.next()
         rows = []
         for row in setup.table(default_model):
-            topic: Topic = row["topic"]  # type: ignore[assignment]
-            if topic in self.answered:
-                state, why = "chosen", None
-            elif topic == upcoming:
-                state, why = "asking", None
-            elif topic in self.questions:
-                state, why = "to ask", None
-            elif topic in self.not_needed:
-                state, why = "not needed", self.not_needed[topic]
-            else:
-                state, why = "usual", None
-            rows.append({**row, "state": state, **({"why": why} if why else {})})
-        asked = [t for t in self.questions if t in self.answered]
+            topic = row["topic"]
+            state = (
+                "chosen" if topic in self.answered else "asking" if topic == upcoming else "to ask"
+            )
+            rows.append({**row, "state": state})
         return {
             "rows": rows,
-            "questions": len(self.questions),
-            "answered": len(asked),
+            "questions": len(TOPICS),
+            "answered": len(self.answered),
             "next": upcoming,
             "next_what": TOPIC_TITLES[upcoming] if upcoming else None,
-            "number": len(asked) + 1 if upcoming else None,
+            "number": len(self.answered) + 1 if upcoming else None,
         }
 
 

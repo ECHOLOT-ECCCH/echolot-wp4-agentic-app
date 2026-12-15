@@ -74,8 +74,7 @@ export interface SetupRow {
   topic?: string
   what: string
   choice: string
-  state?: 'chosen' | 'asking' | 'to ask' | 'not needed' | 'usual'
-  why?: string
+  state?: 'chosen' | 'asking' | 'to ask'
 }
 
 /** Where the setup's questions stand. */

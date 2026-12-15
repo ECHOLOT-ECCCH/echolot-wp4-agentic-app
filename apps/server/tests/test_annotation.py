@@ -210,48 +210,44 @@ async def test_from_survey_to_a_full_run(
     # a draft is not read until the user agrees it
     early = await call_tool(deps, "annotation_preview", {})
     assert "ask the user to agree it" in early["data"]["error"]
-    # the setup's questions: one draft fills in as the user answers
-    questions = {"questions": ["names", "instructions", "tables"], "not_needed": {}}
-    asked = await call_tool(
-        deps,
-        "annotation_setup",
-        {"setup": {}, **questions, "not_needed": {"figures": "no figures on the pages"}},
-    )
+    # every question of the script is asked; one draft fills in as the user answers
+    asked = await call_tool(deps, "annotation_setup", {"setup": {}})
     assert asked["summary"] == (
-        "Setup version 1 (a draft): 0 of 3 answered; ask question 1 of 3: Tables"
+        "Setup version 1 (a draft): 0 of 8 answered; ask question 1 of 8: Where the pages are read"
     )
     view = asked["data"]["questions"]
-    by_topic = {r["topic"]: r for r in view["rows"]}
-    assert [r["topic"] for r in view["rows"]][:4] == ["leave_out", "tables", "figures", "names"]
-    assert by_topic["tables"]["state"] == "asking" and by_topic["names"]["state"] == "to ask"
-    assert by_topic["figures"] == {
-        "topic": "figures",
-        "what": "Figures and stamps",
-        "choice": "described",
-        "state": "not needed",
-        "why": "no figures on the pages",
-    }
-    assert by_topic["leave_out"]["state"] == "usual"
-    await call_tool(deps, "annotation_setup", {"setup": {}, **questions, "answered": ["tables"]})
+    assert [r["topic"] for r in view["rows"]] == [
+        "model",
+        "positions",
+        "tables",
+        "figures",
+        "names",
+        "duplicates",
+        "leave_out",
+        "instructions",
+    ]
+    assert [r["state"] for r in view["rows"]][:2] == ["asking", "to ask"]
+    answered = ["model", "positions", "tables", "figures"]
+    step = await call_tool(deps, "annotation_setup", {"setup": {}, "answered": answered})
+    assert step["summary"].endswith("4 of 8 answered; ask question 5 of 8: Names")
     saved = await call_tool(
         deps,
         "annotation_setup",
         {
             "setup": {"names": ["person", "date"], "instructions": "Keep the old spelling."},
-            **questions,
-            "answered": ["tables", "names", "instructions"],
+            "answered": [*answered, "names", "duplicates", "leave_out", "instructions"],
             "note": "people and dates",
         },
     )
     assert saved["summary"] == (
-        "Setup version 1 (a draft): every question answered; ask the user to agree it "
-        "(annotation_agree)"
+        "Setup version 1 (a draft): every question answered; write the setup out for the user, "
+        "then ask them to agree it (annotation_agree)"
     )
     rows = {r["topic"]: r for r in saved["data"]["questions"]["rows"]}
     assert rows["names"]["choice"] == "person, date" and rows["names"]["state"] == "chosen"
     panel = (await client.get(f"/api/workspaces/{workspace.id}/annotation")).json()
     assert panel["setup"]["version"] == 1 and panel["setup"]["agreed"] is False
-    assert panel["setup"]["questions"]["answered"] == 3
+    assert panel["setup"]["questions"]["answered"] == 8
     agreed = await call_gated_tool(
         deps, "annotation_agree", {"version": 1, "purpose": "Read the baptisms"}
     )
@@ -319,9 +315,9 @@ async def test_from_survey_to_a_full_run(
     changed = await call_tool(
         deps,
         "annotation_setup",
-        {"setup": {"names": ["person"]}, "questions": ["names"], "answered": ["names"]},
+        {"setup": {"names": ["person"]}, "answered": ["names"]},
     )
-    assert changed["summary"].startswith("Setup version 2 (a draft): every question answered")
+    assert changed["summary"].startswith("Setup version 2 (a draft): 1 of 8 answered")
     block = await workspace_block(deps)
     assert "Reading pages: setup version 2, a draft" in block
 

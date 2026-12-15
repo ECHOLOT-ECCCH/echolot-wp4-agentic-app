@@ -9,7 +9,6 @@ import { toast } from 'sonner'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { Button } from '@/components/ui/button'
 import { makeGenericToolCard } from '@/features/chat/GenericToolCard'
-import { SetupPanel } from '@/features/chat/SetupPanel'
 import { ApprovalAwareToolGroup } from '@/features/chat/ToolGroup'
 import { ModelPicker } from '@/features/settings/ModelPicker'
 import { api, chatErrorMessage, redirectToLogin, REQUEST_HEADERS } from '@/lib/api'
@@ -71,7 +70,6 @@ export function ChatPane({ workspace }: { workspace: Workspace }) {
           <PlusIcon />
         </Button>
       </div>
-      <SetupPanel workspaceId={workspace.id} />
       <div className="min-h-0 flex-1">
         {activeId ? (
           <ConversationThread key={activeId} workspace={workspace} conversationId={activeId} />

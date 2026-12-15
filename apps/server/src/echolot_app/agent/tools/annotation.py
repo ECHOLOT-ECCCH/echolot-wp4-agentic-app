@@ -98,8 +98,8 @@ async def annotation_survey(
     """Look at a few pages (three, spread over the files) to see what they hold: kinds of
     page, typed or handwritten, tables, figures, stamps, languages, scripts, kinds of names,
     condition. The pages go to the model on OpenRouter, with the user's key: the user approves
-    that on a card. Do it first, before any question about the setup, so that you ask only
-    the questions these pages call for.
+    that on a card. Do it first, before any question about the setup, so that each question
+    can say what the pages showed.
 
     Args:
         file_ids: The scans or PDFs to look at; leave it out for all of the workspace's.
@@ -137,33 +137,26 @@ async def annotation_survey(
 async def annotation_setup(
     ctx: RunContext[AgentDeps],
     setup: Setup,
-    questions: list[Topic],
     answered: list[Topic] | None = None,
-    not_needed: dict[Topic, str] | None = None,
     note: str | None = None,
 ) -> ToolReturn:
-    """Save the setup and where its questions stand; the user sees it fill in, in a panel
-    above the chat. Call it right after the survey, with the usual setup, the questions you will
-    ask and why the others are not needed; then again after each answer, with the setup changed
-    and the topic added to ``answered``. A draft is changed in place; after an agreed version it
-    becomes a new version. When every question is answered, ask the user to agree it
-    (annotation_agree).
+    """Save the setup and which of its questions the user has answered. Every question is asked,
+    in this order: model, positions, tables, figures, names, duplicates, leave_out,
+    instructions. Call it right after the survey with the usual setup and nothing answered, then
+    after each answer with the setup changed and the topic added to ``answered``; the answer
+    says which question comes next. A draft is changed in place; after an agreed version it
+    becomes a new version. When every question is answered, write the setup out for the user
+    and ask them to agree it (annotation_agree).
 
     Args:
         setup: How the pages are read: what the user chose, the usual answer otherwise.
-        questions: The topics you ask, only those these pages call for: leave_out (envelopes,
-            blank pages), tables, figures (figures and stamps), names; duplicates, positions
-            and model only if the user raised them; always instructions last (anything else,
-            where you may offer what the survey noticed, e.g. restoring accents).
         answered: The topics the user has answered so far.
-        not_needed: For a usual topic you do not ask, why, from the survey (e.g. tables:
-            "no tables on the pages").
         note: Why this version, in a few words.
     """
     deps, app = ctx.deps, ctx.deps.app
     if app is None:
         return error_result(OFF)
-    progress = Progress(questions=questions, answered=answered or [], not_needed=not_needed or {})
+    progress = Progress(answered=answered or [])
     async with deps.session() as db:
         row = await save_setup(
             db, deps.workspace.id, setup, note=note, author=Author.AGENT, progress=progress
@@ -179,8 +172,8 @@ async def annotation_setup(
         )
     else:
         summary = (
-            f"Setup version {row.version} ({kind}): every question answered; ask the user to "
-            "agree it (annotation_agree)"
+            f"Setup version {row.version} ({kind}): every question answered; write the setup "
+            "out for the user, then ask them to agree it (annotation_agree)"
         )
     return to_tool_return(ToolResult(summary=summary, data=data))
 
