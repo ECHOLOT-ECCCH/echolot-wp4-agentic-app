@@ -1243,7 +1243,13 @@ module can take over the reading later (M10.1; DECISIONS 2026-12-14, second entr
   a draft is changed in place) and names the next question; the agree card shows the setup
   folded. Then (2026-12-15): asked naturally, without numbers, and kept apart from what the agent
   saw: after the survey one message gives what the pages show and what the agent suggests, with
-  reasons; each question then offers the suggestion if there was one, otherwise the usual. Still to do: acceptance with a real model, the prompt refined on real pages.)
+  reasons; each question then offers the suggestion if there was one, otherwise the usual.
+  Then (2026-12-15): the agent speaks as the expert in reading documents and never of its own
+  machinery (drafts, versions, tools). Before the first look it explains what reading gives and
+  why the steps are there; after it, one message: what the pages show, how it would read them
+  (why there are choices, and its suggestion for each, with reasons), and whether to take the
+  suggestion or go through the choices one at a time. Taken, the agree card follows; one at a
+  time, every choice is asked in plain sentences, as before. Still to do: acceptance with a real model, the prompt refined on real pages.)
 - [ ] M10.5 Results as workspace files: `records`, `mentions` and `entities` as records (trees for
   an entity's mentions), ready for reconciliation with ECHOLOT and the NeoWiki write-back by a
   mapping; the IIIF manifest and annotations downloadable.

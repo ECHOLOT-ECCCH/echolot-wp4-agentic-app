@@ -67,8 +67,8 @@ export function AnnotationAgreeArgs({ argsText, workspaceId }: ArgsProps) {
     <div className="flex flex-col gap-2 px-3 py-2 text-sm" data-testid="annotation-agree-args">
       {typeof args.purpose === 'string' && <p className="font-medium">{args.purpose}</p>}
       <p className="text-muted-foreground text-xs">
-        Agree setup version {version ?? '?'}, as written out above. Agreeing it also lets the agent
-        read five pages with it as a preview. {SENT}
+        Read the pages as set out above (setup version {version ?? '?'}). Agreeing first tries it on
+        five pages, so you can look at the result before every page is read. {SENT}
       </p>
       {state.isError ? (
         <p className="text-muted-foreground text-xs">This version of the setup was not found.</p>

@@ -140,13 +140,14 @@ async def annotation_setup(
     answered: list[Topic] | None = None,
     note: str | None = None,
 ) -> ToolReturn:
-    """Save the setup and which of its questions the user has answered. Every question is asked,
-    in this order: model, positions, tables, figures, names, duplicates, leave_out,
-    instructions. Call it right after the survey with the usual setup and nothing answered, then
-    after each answer with the setup changed and the topic added to ``answered``; the answer
-    says which question comes next. A draft is changed in place; after an agreed version it
-    becomes a new version. When every question is answered, write the setup out for the user
-    and ask them to agree it (annotation_agree).
+    """Save the setup and which of its choices the user has settled; the user is not told about
+    it. Call it after the survey with your suggestion and nothing answered; when the user takes
+    the suggestion, with every topic answered; when they go through the choices one at a time,
+    after each answer, with the setup changed and the topic added to ``answered`` (the answer
+    names the next choice, in the order model, positions, tables, figures, names, duplicates,
+    leave_out, instructions). A setup not yet agreed is changed in place; after an agreed one a
+    new version is made. When every choice is answered, ask the user to agree it
+    (annotation_agree).
 
     Args:
         setup: How the pages are read: what the user chose, the usual answer otherwise.
@@ -168,12 +169,12 @@ async def annotation_setup(
     if view["next"]:
         summary = (
             f"Setup version {row.version} ({kind}): {view['answered']} of {view['questions']} "
-            f"answered; the next question: {view['next_what']}"
+            f"answered; the next choice: {view['next_what']}"
         )
     else:
         summary = (
-            f"Setup version {row.version} ({kind}): every question answered; write the setup "
-            "out for the user, then ask them to agree it (annotation_agree)"
+            f"Setup version {row.version} ({kind}): every choice answered; ask the user to "
+            "agree it (annotation_agree)"
         )
     return to_tool_return(ToolResult(summary=summary, data=data))
 

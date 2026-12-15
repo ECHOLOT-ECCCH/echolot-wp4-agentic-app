@@ -213,7 +213,7 @@ async def test_from_survey_to_a_full_run(
     # every question of the script is asked; one draft fills in as the user answers
     asked = await call_tool(deps, "annotation_setup", {"setup": {}})
     assert asked["summary"] == (
-        "Setup version 1 (a draft): 0 of 8 answered; the next question: Where the pages are read"
+        "Setup version 1 (a draft): 0 of 8 answered; the next choice: Where the pages are read"
     )
     view = asked["data"]["questions"]
     assert [r["topic"] for r in view["rows"]] == [
@@ -229,7 +229,7 @@ async def test_from_survey_to_a_full_run(
     assert [r["state"] for r in view["rows"]][:2] == ["asking", "to ask"]
     answered = ["model", "positions", "tables", "figures"]
     step = await call_tool(deps, "annotation_setup", {"setup": {}, "answered": answered})
-    assert step["summary"].endswith("4 of 8 answered; the next question: Names")
+    assert step["summary"].endswith("4 of 8 answered; the next choice: Names")
     saved = await call_tool(
         deps,
         "annotation_setup",
@@ -240,8 +240,8 @@ async def test_from_survey_to_a_full_run(
         },
     )
     assert saved["summary"] == (
-        "Setup version 1 (a draft): every question answered; write the setup out for the user, "
-        "then ask them to agree it (annotation_agree)"
+        "Setup version 1 (a draft): every choice answered; ask the user to agree it "
+        "(annotation_agree)"
     )
     rows = {r["topic"]: r for r in saved["data"]["questions"]["rows"]}
     assert rows["names"]["choice"] == "person, date" and rows["names"]["state"] == "chosen"
