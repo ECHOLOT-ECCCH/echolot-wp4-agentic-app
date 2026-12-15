@@ -1245,8 +1245,8 @@ module can take over the reading later (M10.1; DECISIONS 2026-12-14, second entr
   saw: after the survey one message gives what the pages show and what the agent suggests, with
   reasons; each question then offers the suggestion if there was one, otherwise the usual.
   Then (2026-12-15): the agent speaks as the expert in reading documents and never of its own
-  machinery (drafts, versions, tools). Before the first look it explains what reading gives and
-  why the steps are there; after it, one message: what the pages show, how it would read them
+  machinery (drafts, versions, tools). Before the first look it says what the steps are, without
+  listing what reading gives (the owner); after it, one message: what the pages show, how it would read them
   (why there are choices, and its suggestion for each, with reasons), and whether to take the
   suggestion or go through the choices one at a time. Taken, the agree card follows; one at a
   time, every choice is asked in plain sentences, as before. Still to do: acceptance with a real model, the prompt refined on real pages.)
